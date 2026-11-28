@@ -104,19 +104,46 @@ function audio(): AudioContext | null {
 
 /** Navegadores só liberam som depois de um clique/tecla do usuário. */
 export const audioUnlocked = () => !!ctx && ctx.state === 'running';
+
+/**
+ * resume() com prazo: no iPhone/iPad, com o áudio "interrompido" (tela bloqueada, ligação, outro app
+ * tocando), a promessa pode nunca terminar — e travava o aviso de vendas inteiro (nenhuma venda
+ * tocava mais até recarregar a página). Agora desiste em 1,5 s e tenta de novo no próximo toque.
+ */
+async function resumeWithin(c: AudioContext, ms = 1500): Promise<boolean> {
+  if (c.state === 'running') return true;
+  try {
+    await Promise.race([c.resume(), new Promise((r) => setTimeout(r, ms))]);
+  } catch { /* bloqueado pelo navegador: precisa de um clique */ }
+  return (c.state as string) === 'running';
+}
+
 export async function unlockAudio() {
   const c = audio();
-  if (c && c.state !== 'running') { try { await c.resume(); } catch { /* */ } }
+  if (c) await resumeWithin(c);
   listeners.forEach((fn) => fn());
 }
+
 let armed = false;
-/** Libera o áudio no primeiro clique/tecla em qualquer lugar da página. */
+/**
+ * Mantém o som de vendas ligado. Antes só liberava no PRIMEIRO clique: quando o navegador suspendia
+ * o áudio depois (celular bloqueado, troca de fone/caixa de som, aba dormindo, computador hibernando)
+ * ele ficava mudo para sempre. Agora:
+ * - todo clique/toque/tecla reativa o áudio se ele tiver sido suspenso;
+ * - ao voltar para a aba (ou o computador acordar) tenta reativar sozinho;
+ * - a cada 20 s confere e reativa (o Chrome permite depois do primeiro clique na página).
+ */
 export function armAutoUnlock() {
   if (armed || typeof window === 'undefined') return;
   armed = true;
-  const go = () => { void unlockAudio(); window.removeEventListener('pointerdown', go); window.removeEventListener('keydown', go); };
-  window.addEventListener('pointerdown', go);
-  window.addEventListener('keydown', go);
+  const revive = () => { if (!ctx || ctx.state !== 'running') void unlockAudio(); };
+  // o primeiro gesto cria o áudio; os seguintes só reativam se precisar (barato: não faz nada se já está ligado)
+  for (const ev of ['pointerdown', 'keydown', 'touchend'] as const) window.addEventListener(ev, revive, { passive: true, capture: true });
+  const reviveIfCreated = () => { if (ctx && ctx.state !== 'running') void unlockAudio(); };
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') reviveIfCreated(); });
+  window.addEventListener('focus', reviveIfCreated);
+  window.addEventListener('pageshow', reviveIfCreated);
+  setInterval(reviveIfCreated, 20_000);
 }
 
 async function decode(dataUrl: string): Promise<AudioBuffer> {
@@ -136,8 +163,7 @@ export async function playSaleSound(override?: Partial<SoundSettings>): Promise<
   if (!s.enabled && !override) return false;
   const c = audio();
   if (!c) return false;
-  if (c.state !== 'running') { try { await c.resume(); } catch { return false; } }
-  if (c.state !== 'running') return false;
+  if (!(await resumeWithin(c))) { listeners.forEach((fn) => fn()); return false; } // mostra "Ativar som"
   const out = c.createGain();
   out.gain.value = Math.max(0, Math.min(1, s.volume));
   out.connect(c.destination);

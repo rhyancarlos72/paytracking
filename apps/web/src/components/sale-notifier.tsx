@@ -68,7 +68,10 @@ export function useSaleNotifier(enabled = true) {
       void qc.invalidateQueries({ queryKey: ['payments'] });
       if (!mine.length) return false;
       // celular com o app em segundo plano: quem avisa é a notificação do sistema (som/vibração)
-      const played = document.visibilityState === 'visible' || !isMobileDevice() ? await playSaleSound().catch(() => false) : false;
+      // o som corre junto com os avisos (nunca trava a checagem de vendas) e tem prazo para responder
+      const sound = document.visibilityState === 'visible' || !isMobileDevice()
+        ? Promise.race([playSaleSound().catch(() => false), new Promise<boolean>((r) => setTimeout(() => r(false), 3000))])
+        : Promise.resolve(false);
       for (const x of mine.slice(0, 3)) {
         const value = x.amount_minor && x.currency ? money(x.amount_minor, x.currency) : 'valor não informado';
         toastRef.current.ok(`Venda aprovada! ${value}`, [mask('campanha', x.utm_campaign), PROVIDER_LABEL[x.provider] ?? x.provider, mask('pixel', x.pixel_name)].filter(Boolean).join(' · '));
@@ -78,10 +81,12 @@ export function useSaleNotifier(enabled = true) {
       if (!originalTitle.value) originalTitle.value = document.title;
       document.title = `💰 ${mine.length > 1 ? `${mine.length} vendas!` : 'Venda aprovada!'} · PayTracking`;
       setTimeout(() => { document.title = originalTitle.value; originalTitle.value = ''; }, 8000);
-      return played;
+      return sound;
     };
 
-    const tick = async (): Promise<boolean> => {
+    let running: Promise<boolean> | null = null;
+    const tick = (): Promise<boolean> => (running ??= poll().finally(() => { running = null; }));
+    const poll = async (): Promise<boolean> => {
       let played = false;
       try {
         const r = await get<{ cursor: string; sales: FeedSale[] }>(`/v1/sales/feed${cursor ? qs({ after: cursor, floor: floor ?? undefined }) : ''}`);
@@ -91,6 +96,7 @@ export function useSaleNotifier(enabled = true) {
         fresh.forEach((x) => seen.add(x.id));
         if (fresh.length) played = await announce(fresh);
       } catch { /* sem rede: tenta no próximo ciclo */ }
+      clearTimeout(timer); // uma checagem só por vez (antes, cada push criava mais um ciclo em paralelo)
       if (!stopped) timer = setTimeout(() => void tick(), document.hidden ? 30_000 : 15_000);
       return played;
     };
@@ -108,7 +114,7 @@ export function useSaleNotifier(enabled = true) {
       // push de teste com o painel aberto: toca o som escolhido para confirmar que está tudo certo
       if (msg?.type === 'sale-test') {
         const canPlay = document.visibilityState === 'visible' || !isMobileDevice();
-        reply(canPlay ? await playSaleSound().catch(() => false) : false);
+        reply(canPlay ? await Promise.race([playSaleSound().catch(() => false), new Promise<boolean>((r) => setTimeout(() => r(false), 3000))]) : false);
         toastRef.current.ok(msg.payload?.title ?? 'Notificação de teste', msg.payload?.body);
       }
     };
@@ -130,9 +136,9 @@ export function SoundUnlockButton() {
   if (!settings.enabled || audioUnlocked()) return null;
   return (
     <button onClick={async () => { await unlockAudio(); void playSaleSound({ volume: settings.volume * 0.6 }); }}
-      className="hidden items-center gap-1.5 rounded-full border border-primary/30 bg-primary/10 px-3 py-1 text-xs font-semibold text-primary transition hover:bg-primary/15 sm:inline-flex"
+      className="inline-flex items-center gap-1.5 rounded-full border border-primary/30 bg-primary/10 px-2.5 py-1 text-xs font-semibold text-primary transition hover:bg-primary/15 sm:px-3"
       title="O navegador só toca sons depois de um clique na página">
-      <Volume2 className="h-3.5 w-3.5" aria-hidden />Ativar som de vendas
+      <Volume2 className="h-3.5 w-3.5" aria-hidden /><span className="sm:hidden">Ativar som</span><span className="hidden sm:inline">Ativar som de vendas</span>
     </button>
   );
 }
