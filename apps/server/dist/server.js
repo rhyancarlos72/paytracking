@@ -96756,6 +96756,47 @@ async function handleMetaError(ctx, orgId, e) {
 }
 var inflight = /* @__PURE__ */ new Map();
 var STALE_MAX_SEC = 24 * 3600;
+var PATCH_TTL_MS = 5 * 6e4;
+var patches = /* @__PURE__ */ new Map();
+var isEntityKey = (key) => key.startsWith("campaign:") || key.startsWith("adset:");
+function overlay(orgId, key, data, fresh) {
+  const list2 = patches.get(orgId);
+  if (!list2?.length || !isEntityKey(key) || !Array.isArray(data)) return data;
+  const now = Date.now();
+  const live = list2.filter((p) => now - p.at < PATCH_TTL_MS);
+  const out = data.map((row) => {
+    let r = row;
+    for (const p of live) {
+      if (String(row.id) !== p.id) continue;
+      if (fresh && Object.entries(p.patch).every(([k, v]) => String(row[k] ?? "") === v)) {
+        p.at = 0;
+        continue;
+      }
+      r = { ...r, ...p.patch };
+    }
+    return r;
+  });
+  const keep = live.filter((p) => p.at > 0);
+  if (keep.length) patches.set(orgId, keep);
+  else patches.delete(orgId);
+  return out;
+}
+async function patchEntity(ctx, orgId, id, patch) {
+  patches.set(orgId, [...(patches.get(orgId) ?? []).filter((p) => p.id !== id), { id, patch, at: Date.now() }]);
+  const r = await ctx.db.query(
+    `SELECT cache_key, data FROM meta_insights_cache WHERE org_id = $1 AND (cache_key LIKE 'campaign:%' OR cache_key LIKE 'adset:%')`,
+    [orgId]
+  );
+  for (const row of r.rows) {
+    if (!Array.isArray(row.data) || !row.data.some((x) => String(x?.id) === id)) continue;
+    const data = row.data.map((x) => String(x?.id) === id ? { ...x, ...patch } : x);
+    await ctx.db.query("UPDATE meta_insights_cache SET data = $3 WHERE org_id = $1 AND cache_key = $2", [orgId, row.cache_key, JSON.stringify(data)]);
+  }
+}
+async function invalidateEntities(ctx, orgId) {
+  await ctx.db.query(`DELETE FROM meta_insights_cache WHERE org_id = $1 AND (cache_key LIKE 'campaign:%' OR cache_key LIKE 'adset:%')`, [orgId]);
+  for (const k of inflight.keys()) if (k.startsWith(`${orgId}|campaign:`) || k.startsWith(`${orgId}|adset:`)) inflight.delete(k);
+}
 async function cached3(ctx, orgId, key, ttlSec, load) {
   const r = await ctx.db.query(
     "SELECT data, EXTRACT(EPOCH FROM (now() - fetched_at))::int AS age FROM meta_insights_cache WHERE org_id = $1 AND cache_key = $2",
@@ -96767,7 +96808,7 @@ async function cached3(ctx, orgId, key, ttlSec, load) {
     let p = inflight.get(k);
     if (!p) {
       p = (async () => {
-        const data = await load();
+        const data = overlay(orgId, key, await load(), true);
         await ctx.db.query(
           `INSERT INTO meta_insights_cache(org_id, cache_key, data) VALUES ($1, $2, $3)
            ON CONFLICT (org_id, cache_key) DO UPDATE SET data = EXCLUDED.data, fetched_at = now()`,
@@ -96779,10 +96820,10 @@ async function cached3(ctx, orgId, key, ttlSec, load) {
     }
     return p;
   };
-  if (row && row.age <= ttlSec) return row.data;
+  if (row && row.age <= ttlSec) return overlay(orgId, key, row.data, false);
   if (row && row.age <= STALE_MAX_SEC) {
     refresh().catch((e) => handleMetaError(ctx, orgId, e).catch(() => ctx.log.warn({ err: String(e), key }, "atualiza\xE7\xE3o da Meta em segundo plano falhou")));
-    return row.data;
+    return overlay(orgId, key, row.data, false);
   }
   return refresh();
 }
@@ -97042,7 +97083,7 @@ function metaRoutes(app, ctx) {
     } catch (e) {
       metaError(e);
     }
-    await invalidateCache(ctx, a.org.id);
+    await patchEntity(ctx, a.org.id, id, { status, effective_status: status });
     await audit(ctx, a.org.id, a.user.id, "meta.status_changed", id, { status });
     return { ok: true, status };
   });
@@ -97057,7 +97098,7 @@ function metaRoutes(app, ctx) {
     } catch (e) {
       metaError(e);
     }
-    await invalidateCache(ctx, a.org.id);
+    await invalidateEntities(ctx, a.org.id);
     await audit(ctx, a.org.id, a.user.id, "meta.duplicated", id, { type, newId: res.newId, adsets: res.adsets, ads: res.ads, failed: res.failed });
     return { ok: true, ...res };
   });
@@ -97070,12 +97111,13 @@ function metaRoutes(app, ctx) {
     if (!cur) throw badRequest("Selecione a conta de an\xFAncios novamente para identificar a moeda.");
     const minor = parseAmount(b.amount, cur, "major");
     if (minor === null || minor <= 0n) throw badRequest("Valor de or\xE7amento inv\xE1lido.");
+    const field = b.type === "daily" ? "daily_budget" : "lifetime_budget";
     try {
-      await conn.client.updateBudget(id, b.type === "daily" ? "daily_budget" : "lifetime_budget", minor);
+      await conn.client.updateBudget(id, field, minor);
     } catch (e) {
       metaError(e);
     }
-    await invalidateCache(ctx, a.org.id);
+    await patchEntity(ctx, a.org.id, id, { [field]: minor.toString() });
     await audit(ctx, a.org.id, a.user.id, "meta.budget_changed", id, { type: b.type, amountMinor: minor.toString(), currency: cur });
     return { ok: true, amountMinor: minor.toString(), currency: cur, exponent: currencyExponent(cur) };
   });
