@@ -11,7 +11,7 @@ import { audit } from '../orgs/routes.js';
 import { FxTable } from '../fx/service.js';
 import { resolveAlert } from '../capi/outbox.js';
 import { exchangeCode, MetaApiError, MetaClient, metaAuthUrl, metaRedirectUri, normalizeAccountId } from './client.js';
-import { entities, getConnection, handleMetaError, invalidateCache, metaMoneyToMinor } from './service.js';
+import { entities, getConnection, handleMetaError, invalidateCache, invalidateEntities, metaMoneyToMinor, patchEntity } from './service.js';
 
 export const periodQuery = z.object({
   preset: z.enum(PERIOD_PRESETS as unknown as [PeriodPreset, ...PeriodPreset[]]).default('today'),
@@ -251,7 +251,8 @@ export function metaRoutes(app: FastifyInstance, ctx: Ctx) {
     const { status } = parse(z.object({ status: z.enum(['ACTIVE', 'PAUSED']) }), req.body);
     const conn = await client(a.org.id);
     try { await conn.client.updateStatus(id, status); } catch (e) { metaError(e); }
-    await invalidateCache(ctx, a.org.id);
+    // na hora, sem esperar a Meta recarregar tudo (antes: apagava o cache inteiro e a tela demorava)
+    await patchEntity(ctx, a.org.id, id, { status, effective_status: status });
     await audit(ctx, a.org.id, a.user.id, 'meta.status_changed', id, { status });
     return { ok: true, status };
   });
@@ -263,7 +264,7 @@ export function metaRoutes(app: FastifyInstance, ctx: Ctx) {
     const conn = await client(a.org.id);
     let res: Awaited<ReturnType<typeof conn.client.duplicate>> | undefined;
     try { res = await conn.client.duplicate(id, type); } catch (e) { metaError(e); }
-    await invalidateCache(ctx, a.org.id);
+    await invalidateEntities(ctx, a.org.id); // a cópia precisa aparecer: só as listas voltam a vir da Meta
     await audit(ctx, a.org.id, a.user.id, 'meta.duplicated', id, { type, newId: res!.newId, adsets: res!.adsets, ads: res!.ads, failed: res!.failed });
     return { ok: true, ...res! };
   });
@@ -278,8 +279,9 @@ export function metaRoutes(app: FastifyInstance, ctx: Ctx) {
     if (!cur) throw badRequest('Selecione a conta de anúncios novamente para identificar a moeda.');
     const minor = parseAmount(b.amount, cur, 'major');
     if (minor === null || minor <= 0n) throw badRequest('Valor de orçamento inválido.');
-    try { await conn.client.updateBudget(id, b.type === 'daily' ? 'daily_budget' : 'lifetime_budget', minor); } catch (e) { metaError(e); }
-    await invalidateCache(ctx, a.org.id);
+    const field = b.type === 'daily' ? 'daily_budget' : 'lifetime_budget';
+    try { await conn.client.updateBudget(id, field, minor); } catch (e) { metaError(e); }
+    await patchEntity(ctx, a.org.id, id, { [field]: minor.toString() });
     await audit(ctx, a.org.id, a.user.id, 'meta.budget_changed', id, { type: b.type, amountMinor: minor.toString(), currency: cur });
     return { ok: true, amountMinor: minor.toString(), currency: cur, exponent: currencyExponent(cur) };
   });

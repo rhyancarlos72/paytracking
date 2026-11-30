@@ -67,7 +67,21 @@ export default function CampaignsPage() {
 
   const act = useMutation({
     mutationFn: ({ id, path, body }: { id: string; path: string; body: object }) => post(`/v1/meta/entities/${id}/${path}`, body),
+    // pausar/ativar aparece na hora (antes esperava a Meta recarregar a lista inteira)
+    onMutate: async (v) => {
+      if (v.path !== 'status') return;
+      const st = (v.body as { status: string }).status;
+      await qc.cancelQueries({ queryKey: ['campaigns'] });
+      qc.setQueriesData<Resp>({ queryKey: ['campaigns'] }, (old) => old && ({
+        ...old, rows: old.rows.map((r) => (r.id === v.id ? { ...r, status: st, effectiveStatus: st } : r)),
+      }));
+    },
     onSuccess: (d: any, v) => {
+      if (v.path === 'budget' && d?.amountMinor) {
+        qc.setQueriesData<Resp>({ queryKey: ['campaigns'] }, (old) => old && ({
+          ...old, rows: old.rows.map((r) => (r.id === v.id && r.budget ? { ...r, budget: { ...r.budget, amountMinor: String(d.amountMinor) } } : r)),
+        }));
+      }
       if (v.path === 'duplicate') {
         const parts = [d?.adsets ? `${d.adsets} conjunto(s)` : '', d?.ads ? `${d.ads} anúncio(s)` : ''].filter(Boolean).join(' e ');
         toast.ok('Cópia criada e já ativa', `${parts ? `Com ${parts}. ` : ''}Ela aparece aqui em instantes.`);
@@ -75,7 +89,10 @@ export default function CampaignsPage() {
       } else toast.ok(v.path === 'budget' ? 'Orçamento atualizado na Meta' : 'Alteração enviada à Meta');
       void qc.invalidateQueries({ queryKey: ['campaigns'] });
     },
-    onError: (e) => toast.err(e),
+    onError: (e, v) => {
+      toast.err(e);
+      if (v.path === 'status') void qc.invalidateQueries({ queryKey: ['campaigns'] }); // desfaz a mudança mostrada
+    },
   });
 
   const cur = s.currency;

@@ -56,6 +56,55 @@ const STALE_MAX_SEC = 24 * 3600;
  * Antes, toda tela esperava a Meta (às vezes 30 s+) e cada usuário com o painel aberto disparava a própria
  * chamada — os pedidos ficavam abertos e a hospedagem estourava o limite de processos (bloqueio com captcha).
  */
+/**
+ * Mudanças feitas pelo painel (orçamento, pausar/ativar) aplicadas NA HORA sobre os dados da Meta.
+ * Antes, cada mudança apagava todo o cache: a tela seguinte esperava a Meta de novo (vários segundos)
+ * e uma busca que já estava em andamento devolvia — e gravava — o valor ANTIGO. A Meta também leva
+ * alguns segundos para refletir a mudança nas leituras; até ela confirmar (ou por 5 min), vale a nossa.
+ */
+type EntityPatch = Partial<Record<'daily_budget' | 'lifetime_budget' | 'status' | 'effective_status', string>>;
+const PATCH_TTL_MS = 5 * 60_000;
+const patches = new Map<string, Array<{ id: string; patch: EntityPatch; at: number }>>();
+const isEntityKey = (key: string) => key.startsWith('campaign:') || key.startsWith('adset:');
+
+function overlay<T>(orgId: string, key: string, data: T, fresh: boolean): T {
+  const list = patches.get(orgId);
+  if (!list?.length || !isEntityKey(key) || !Array.isArray(data)) return data;
+  const now = Date.now();
+  const live = list.filter((p) => now - p.at < PATCH_TTL_MS);
+  const out = (data as Array<Record<string, unknown>>).map((row) => {
+    let r = row;
+    for (const p of live) {
+      if (String(row.id) !== p.id) continue;
+      // a Meta já devolve o valor novo: a correção cumpriu o papel e sai da lista
+      if (fresh && Object.entries(p.patch).every(([k, v]) => String(row[k] ?? '') === v)) { p.at = 0; continue; }
+      r = { ...r, ...p.patch };
+    }
+    return r;
+  });
+  const keep = live.filter((p) => p.at > 0);
+  if (keep.length) patches.set(orgId, keep); else patches.delete(orgId);
+  return out as T;
+}
+
+/** Aplica uma mudança feita pelo painel aos dados guardados (e às próximas leituras da Meta). */
+export async function patchEntity(ctx: Ctx, orgId: string, id: string, patch: EntityPatch) {
+  patches.set(orgId, [...(patches.get(orgId) ?? []).filter((p) => p.id !== id), { id, patch, at: Date.now() }]);
+  const r = await ctx.db.query<{ cache_key: string; data: unknown }>(
+    `SELECT cache_key, data FROM meta_insights_cache WHERE org_id = $1 AND (cache_key LIKE 'campaign:%' OR cache_key LIKE 'adset:%')`, [orgId]);
+  for (const row of r.rows) {
+    if (!Array.isArray(row.data) || !row.data.some((x: any) => String(x?.id) === id)) continue;
+    const data = row.data.map((x: any) => (String(x?.id) === id ? { ...x, ...patch } : x));
+    await ctx.db.query('UPDATE meta_insights_cache SET data = $3 WHERE org_id = $1 AND cache_key = $2', [orgId, row.cache_key, JSON.stringify(data)]);
+  }
+}
+
+/** Itens novos (cópia de campanha/conjunto): só as listas de campanhas e conjuntos precisam vir da Meta de novo. */
+export async function invalidateEntities(ctx: Ctx, orgId: string) {
+  await ctx.db.query(`DELETE FROM meta_insights_cache WHERE org_id = $1 AND (cache_key LIKE 'campaign:%' OR cache_key LIKE 'adset:%')`, [orgId]);
+  for (const k of inflight.keys()) if (k.startsWith(`${orgId}|campaign:`) || k.startsWith(`${orgId}|adset:`)) inflight.delete(k);
+}
+
 async function cached<T>(ctx: Ctx, orgId: string, key: string, ttlSec: number, load: () => Promise<T>): Promise<T> {
   const r = await ctx.db.query(
     'SELECT data, EXTRACT(EPOCH FROM (now() - fetched_at))::int AS age FROM meta_insights_cache WHERE org_id = $1 AND cache_key = $2',
@@ -67,7 +116,7 @@ async function cached<T>(ctx: Ctx, orgId: string, key: string, ttlSec: number, l
     let p = inflight.get(k) as Promise<T> | undefined;
     if (!p) {
       p = (async () => {
-        const data = await load();
+        const data = overlay(orgId, key, await load(), true);
         await ctx.db.query(
           `INSERT INTO meta_insights_cache(org_id, cache_key, data) VALUES ($1, $2, $3)
            ON CONFLICT (org_id, cache_key) DO UPDATE SET data = EXCLUDED.data, fetched_at = now()`,
@@ -79,11 +128,11 @@ async function cached<T>(ctx: Ctx, orgId: string, key: string, ttlSec: number, l
     }
     return p;
   };
-  if (row && row.age <= ttlSec) return row.data;
+  if (row && row.age <= ttlSec) return overlay(orgId, key, row.data, false);
   if (row && row.age <= STALE_MAX_SEC) {
     // falha em segundo plano: registra (token vencido vira alerta e marca a conexão, como no caminho normal)
     refresh().catch((e) => handleMetaError(ctx, orgId, e).catch(() => ctx.log.warn({ err: String(e), key }, 'atualização da Meta em segundo plano falhou')));
-    return row.data;
+    return overlay(orgId, key, row.data, false);
   }
   return refresh();
 }
