@@ -17,7 +17,7 @@ const source = (): LegacySource => ({
   users: async () => [
     {
       id: 7, email: 'Cliente@Legado.dev', password_hash: phpHash, created_at: '2025-03-01 10:00:00',
-      plan_status: 'active', plan_expires_at: '2026-12-01 00:00:00', goal_daily: '500.00', goal_monthly: '15000.00', hide_email: 1,
+      plan_status: 'active', plan_expires_at: '2099-12-01 00:00:00', goal_daily: '500.00', goal_monthly: '15000.00', hide_email: 1,
       gateway_token_hash: sha256Hex(USER_GATEWAY_TOKEN), gateway_token_raw: USER_GATEWAY_TOKEN,
       gateway_secrets: '{"kiwify":"segredo-kiwify"}',
     },
@@ -39,7 +39,7 @@ const source = (): LegacySource => ({
     { id: 1, project_id: 11, transaction_id: 'OLD-1', value: '197.00', currency: 'BRL', created_at: '2025-10-01 12:00:00' },
     { id: 2, project_id: 11, transaction_id: 'OLD-2', value: '10.00', currency: 'USD', created_at: '2025-10-02 12:00:00' },
   ],
-  metaConnections: async () => [{ user_id: 7, access_token: 'EAAB-meta-legado', token_expires_at: '2026-12-01 00:00:00', selected_account: 'act_123' }],
+  metaConnections: async () => [{ user_id: 7, access_token: 'EAAB-meta-legado', token_expires_at: '2099-12-01 00:00:00', selected_account: 'act_123' }],
   pushSubscriptions: async () => [{ user_id: 7, endpoint: 'https://push.example/abc', p256dh: 'p', auth: 'a' }],
 });
 
