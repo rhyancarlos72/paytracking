@@ -67,6 +67,12 @@ import {
     if (xid) m.external_id = sha256(xid.trim().toLowerCase());
     const pii = readFormPii(CAPTURE_PII);
     if (typeof pii.email === 'string' && pii.email.includes('@')) m.em = pii.email.trim().toLowerCase();
+    if (typeof pii.phone === 'string') {
+      // telefone só com dígitos e com o código do país (celular/fixo do Brasil sem o 55 ganha o 55)
+      let ph = pii.phone.replace(/\D+/g, '');
+      if (ph.length === 10 || ph.length === 11) ph = `55${ph}`;
+      if (ph.length >= 10) m.ph = ph;
+    }
     if (typeof pii.first_name === 'string') m.fn = pii.first_name.trim().toLowerCase();
     if (typeof pii.last_name === 'string') m.ln = pii.last_name.trim().toLowerCase();
     return m;
