@@ -136,9 +136,12 @@ export function SoundUnlockButton() {
   if (!settings.enabled || audioUnlocked()) return null;
   return (
     <button onClick={async () => { await unlockAudio(); void playSaleSound({ volume: settings.volume * 0.6 }); }}
-      className="inline-flex items-center gap-1.5 rounded-full border border-primary/30 bg-primary/10 px-2.5 py-1 text-xs font-semibold text-primary transition hover:bg-primary/15 sm:px-3"
+      aria-label="Ativar som de vendas"
+      className="inline-flex h-8 min-w-8 items-center justify-center gap-1.5 rounded-full border border-primary/30 bg-primary/10 px-2 text-xs font-semibold text-primary transition hover:bg-primary/15 min-[430px]:px-2.5 sm:px-3"
       title="O navegador só toca sons depois de um clique na página">
-      <Volume2 className="h-3.5 w-3.5" aria-hidden /><span className="sm:hidden">Ativar som</span><span className="hidden sm:inline">Ativar som de vendas</span>
+      {/* celular estreito: só o ícone (o texto empurrava a barra do topo para fora da tela) */}
+      <Volume2 className="h-4 w-4 animate-pulse min-[430px]:h-3.5 min-[430px]:w-3.5 min-[430px]:animate-none" aria-hidden />
+      <span className="hidden min-[430px]:inline sm:hidden" aria-hidden>Ativar som</span><span className="hidden sm:inline" aria-hidden>Ativar som de vendas</span>
     </button>
   );
 }
