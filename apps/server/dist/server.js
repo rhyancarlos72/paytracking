@@ -97004,13 +97004,17 @@ function metaRoutes(app, ctx) {
       for (const [k, v] of byName) adsetMap.set(`name:${k}`, v.campaignId);
     }
     const pays = await ctx.db.query(
-      `SELECT amount_minor, currency, approved_at, utm_campaign, utm_content, utm_term, utm_medium, utm_id
-         FROM payments WHERE org_id = $1 AND status = 'approved' AND approved_at >= $2 AND approved_at < $3`,
+      // aprovadas pelo dia da aprovação; pendentes (Pix/boleto gerado e ainda não pago) pelo dia em que foram geradas,
+      // o mesmo critério do card "Pendentes" do Resumo
+      `SELECT status, amount_minor, currency, COALESCE(approved_at, created_at) AS at, utm_campaign, utm_content, utm_term, utm_medium, utm_id
+         FROM payments WHERE org_id = $1
+          AND ((status = 'approved' AND approved_at >= $2 AND approved_at < $3)
+            OR (status = 'pending' AND created_at >= $2 AND created_at < $3))`,
       [a.org.id, w.startUtc, w.endUtc]
     );
     const fx = await FxTable.loadFor(ctx, [rep, data.currency, ...pays.rows.map((p) => String(p.currency ?? "").trim())], w.since, w.until);
-    const acc = data.rows.map(() => ({ sales: 0, revenue: 0n, unconverted: 0 }));
-    const unattributed = { sales: 0, revenueMinor: 0n, noUtm: 0, unknownCampaign: 0 };
+    const acc = data.rows.map(() => ({ sales: 0, revenue: 0n, unconverted: 0, pending: 0, pendingRevenue: 0n }));
+    const unattributed = { sales: 0, revenueMinor: 0n, noUtm: 0, unknownCampaign: 0, pending: 0, pendingRevenueMinor: 0n };
     const rows = data.rows.map((r) => ({ id: r.id, name: r.name, rank: rankOf(r) }));
     for (const p of pays.rows) {
       const values = (q.level === "adset" ? [p.utm_medium, p.utm_content, p.utm_campaign, p.utm_term, p.utm_id] : [p.utm_campaign, p.utm_id, p.utm_medium, p.utm_content, p.utm_term]).filter(Boolean);
@@ -97019,9 +97023,20 @@ function metaRoutes(app, ctx) {
         const parent = parts.map((v) => adsetMap.get(`id:${v}`)).find(Boolean) ?? parts.map((v) => adsetMap.get(`name:${v.toLowerCase()}`)).find(Boolean);
         if (parent) values.push(parent);
       }
-      const day = localDate(p.approved_at, a.org.timezone);
+      const day = localDate(p.at, a.org.timezone);
+      const pending = p.status === "pending";
       const value = p.amount_minor != null && p.currency ? fx.convert(BigInt(p.amount_minor), String(p.currency).trim(), rep, day) : null;
       const i = matchUtmToRow(values, rows);
+      if (pending) {
+        if (i < 0) {
+          unattributed.pending++;
+          if (value?.converted) unattributed.pendingRevenueMinor += value.amountMinor;
+          continue;
+        }
+        acc[i].pending++;
+        if (value?.converted) acc[i].pendingRevenue += value.amountMinor;
+        continue;
+      }
       if (i < 0) {
         unattributed.sales++;
         if (values.length === 0) unattributed.noUtm++;
@@ -97063,7 +97078,7 @@ function metaRoutes(app, ctx) {
         landingPageViews: r.landingPageViews,
         ctr: r.ctr,
         meta: { purchases: r.purchases, revenueMinor: conv(r.revenue).amountMinor },
-        tracked: { sales: acc[i].sales, revenueMinor: acc[i].revenue, unconverted: acc[i].unconverted }
+        tracked: { sales: acc[i].sales, revenueMinor: acc[i].revenue, unconverted: acc[i].unconverted, pending: acc[i].pending, pendingRevenueMinor: acc[i].pendingRevenue }
       }))
     });
   });
