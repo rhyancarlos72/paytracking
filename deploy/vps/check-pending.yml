@@ -1,0 +1,13 @@
+# Conferência avulsa (somente leitura): vendas pendentes por campanha. Roda uma vez e para.
+# Usa o mesmo build e as mesmas variáveis do app; imprime só contagens e nomes de campanha.
+services:
+  check:
+    image: node:22-bookworm-slim
+    restart: "no"
+    working_dir: /app
+    command: ["node", "--env-file=/run/pt.env", "/app/scripts/check-pending.js"]
+    environment:
+      NODE_ENV: production
+    volumes:
+      - /opt/paytracking/app:/app:ro
+      - /opt/paytracking/pt.env:/run/pt.env:ro

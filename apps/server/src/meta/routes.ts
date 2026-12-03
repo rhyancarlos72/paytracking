@@ -148,104 +148,7 @@ export function metaRoutes(app: FastifyInstance, ctx: Ctx) {
     }), req.query);
     const w = reportWindow(q.preset as PeriodPreset, a.org.timezone, { since: q.since, until: q.until });
     const campaignIds = (q.campaignIds ?? '').split(',').map((s) => s.replace(/\D+/g, '')).filter(Boolean);
-    let data;
-    try {
-      data = await entities(ctx, a.org.id, q.level, w.since, w.until, campaignIds);
-    } catch (e) {
-      metaError(e);
-    }
-    if (!data) return { connected: false, rows: [] };
-    const rep = a.org.reporting_currency;
-
-    // mapa conjunto → campanha para roll-up (vendas que trazem só o conjunto em utm_content)
-    let adsetMap: Map<string, string> = new Map();
-    if (q.level === 'campaign') {
-      const adsets = await entities(ctx, a.org.id, 'adset', w.since, w.until).catch(() => null);
-      // por ID sempre; por nome, a cópia ativa e com mais gasto (nomes duplicados não se sobrescrevem ao acaso)
-      const byName = new Map<string, { campaignId: string; rank: number }>();
-      for (const a of adsets?.rows ?? []) {
-        adsetMap.set(`id:${a.id}`, a.campaignId ?? '');
-        const k = a.name.trim().toLowerCase();
-        const cur = byName.get(k);
-        if (!cur || rankOf(a) > cur.rank) byName.set(k, { campaignId: a.campaignId ?? '', rank: rankOf(a) });
-      }
-      for (const [k, v] of byName) adsetMap.set(`name:${k}`, v.campaignId);
-    }
-
-    const pays = await ctx.db.query(
-      // aprovadas pelo dia da aprovação; pendentes (Pix/boleto gerado e ainda não pago) pelo dia em que foram geradas,
-      // o mesmo critério do card "Pendentes" do Resumo
-      `SELECT status, amount_minor, currency, COALESCE(approved_at, created_at) AS at, utm_campaign, utm_content, utm_term, utm_medium, utm_id
-         FROM payments WHERE org_id = $1
-          AND ((status = 'approved' AND approved_at >= $2 AND approved_at < $3)
-            OR (status = 'pending' AND created_at >= $2 AND created_at < $3))`,
-      [a.org.id, w.startUtc, w.endUtc],
-    );
-    const fx = await FxTable.loadFor(ctx, [rep, data.currency, ...pays.rows.map((p) => String(p.currency ?? '').trim())], w.since, w.until);
-    const acc = data.rows.map(() => ({ sales: 0, revenue: 0n, unconverted: 0, pending: 0, pendingRevenue: 0n }));
-    const unattributed = { sales: 0, revenueMinor: 0n, noUtm: 0, unknownCampaign: 0, pending: 0, pendingRevenueMinor: 0n };
-    const rows = data.rows.map((r) => ({ id: r.id, name: r.name, rank: rankOf(r) }));
-    for (const p of pays.rows) {
-      // campo do próprio nível primeiro: conjunto = utm_medium ({{adset.name}}|{{adset.id}}), campanha = utm_campaign
-      const values: string[] = (q.level === 'adset'
-        ? [p.utm_medium, p.utm_content, p.utm_campaign, p.utm_term, p.utm_id]
-        : [p.utm_campaign, p.utm_id, p.utm_medium, p.utm_content, p.utm_term]).filter(Boolean);
-      if (q.level === 'campaign') {
-        // conjunto → campanha ("nome|id"): primeiro pelo ID do conjunto, depois pelo nome (campo do conjunto primeiro)
-        const parts = [p.utm_medium, p.utm_content, p.utm_term].filter(Boolean)
-          .flatMap((v) => [String(v).trim(), ...String(v).split('|').map((x) => x.trim())]).filter(Boolean);
-        const parent = parts.map((v) => adsetMap.get(`id:${v}`)).find(Boolean)
-          ?? parts.map((v) => adsetMap.get(`name:${v.toLowerCase()}`)).find(Boolean);
-        if (parent) values.push(parent);
-      }
-      // cotação do dia LOCAL da venda (mesmo critério do Resumo; antes usava o dia em UTC)
-      const day = localDate(p.at, a.org.timezone);
-      const pending = p.status === 'pending';
-      const value = p.amount_minor != null && p.currency ? fx.convert(BigInt(p.amount_minor), String(p.currency).trim(), rep, day) : null;
-      const i = matchUtmToRow(values, rows);
-      if (pending) {
-        if (i < 0) { unattributed.pending++; if (value?.converted) unattributed.pendingRevenueMinor += value.amountMinor; continue; }
-        acc[i]!.pending++;
-        if (value?.converted) acc[i]!.pendingRevenue += value.amountMinor;
-        continue;
-      }
-      if (i < 0) {
-        // venda que não casou com nenhuma campanha/conjunto da conta: entra na linha "Sem campanha identificada",
-        // para o total das Campanhas bater com o faturamento do Resumo
-        unattributed.sales++;
-        if (values.length === 0) unattributed.noUtm++; else unattributed.unknownCampaign++;
-        if (value?.converted) unattributed.revenueMinor += value.amountMinor;
-        continue;
-      }
-      acc[i]!.sales++;
-      if (value) {
-        if (value.converted) acc[i]!.revenue += value.amountMinor; else acc[i]!.unconverted++;
-      }
-    }
-
-    const fxDate = w.until;
-    const conv = (v: string) => fx.convert(metaMoneyToMinor(v, data!.currency), data!.currency, rep, fxDate);
-    const metaConvertible = fx.quote(data.currency, rep, fxDate) !== null;
-    return jsonSafe({
-      connected: true,
-      window: { since: w.since, until: w.until },
-      accountCurrency: data.currency,
-      reportingCurrency: rep,
-      fx: { date: fxDate, converted: metaConvertible, rate: fx.quote(data.currency, rep, fxDate)?.rate ?? null },
-      unattributed,
-      rows: data.rows.map((r, i) => ({
-        id: r.id, name: r.name, status: r.status, effectiveStatus: r.effectiveStatus, objective: r.objective,
-        campaignId: r.campaignId, campaignName: r.campaignName,
-        budget: r.dailyBudgetMinor != null
-          ? { type: 'daily', amountMinor: r.dailyBudgetMinor, currency: data!.currency }
-          : r.lifetimeBudgetMinor != null ? { type: 'lifetime', amountMinor: r.lifetimeBudgetMinor, currency: data!.currency } : null,
-        spendMinor: conv(r.spend).amountMinor,
-        cpcMinor: conv(r.cpc).amountMinor,
-        impressions: r.impressions, clicks: r.clicks, linkClicks: r.linkClicks, uniqueLinkClicks: r.uniqueLinkClicks, landingPageViews: r.landingPageViews, ctr: r.ctr,
-        meta: { purchases: r.purchases, revenueMinor: conv(r.revenue).amountMinor },
-        tracked: { sales: acc[i]!.sales, revenueMinor: acc[i]!.revenue, unconverted: acc[i]!.unconverted, pending: acc[i]!.pending, pendingRevenueMinor: acc[i]!.pendingRevenue },
-      })),
-    });
+    return campaignReport(ctx, a.org, q.level, w, campaignIds);
   });
 
   const entityParams = z.object({ id: z.string().regex(/^\d{5,30}$/) });
@@ -295,5 +198,114 @@ export function metaRoutes(app: FastifyInstance, ctx: Ctx) {
     await patchEntity(ctx, a.org.id, id, { [field]: minor.toString() });
     await audit(ctx, a.org.id, a.user.id, 'meta.budget_changed', id, { type: b.type, amountMinor: minor.toString(), currency: cur });
     return { ok: true, amountMinor: minor.toString(), currency: cur, exponent: currencyExponent(cur) };
+  });
+}
+
+/**
+ * Campanhas/conjuntos da Meta + vendas rastreadas e pendentes casadas por UTM (usado pela rota
+ * /v1/meta/campaigns e pelo script de conferência scripts/check-pending).
+ */
+export async function campaignReport(
+  ctx: Ctx, org: { id: string; timezone: string; reporting_currency: string }, level: 'campaign' | 'adset',
+  w: ReturnType<typeof reportWindow>, campaignIds: string[] = [],
+) {
+  const q = { level };
+  let data;
+  try {
+    data = await entities(ctx, org.id, q.level, w.since, w.until, campaignIds);
+  } catch (e) {
+    metaError(e);
+  }
+  if (!data) return { connected: false, rows: [] };
+  const rep = org.reporting_currency;
+
+  // mapa conjunto → campanha para roll-up (vendas que trazem só o conjunto em utm_content)
+  let adsetMap: Map<string, string> = new Map();
+  if (q.level === 'campaign') {
+    const adsets = await entities(ctx, org.id, 'adset', w.since, w.until).catch(() => null);
+    // por ID sempre; por nome, a cópia ativa e com mais gasto (nomes duplicados não se sobrescrevem ao acaso)
+    const byName = new Map<string, { campaignId: string; rank: number }>();
+    for (const a of adsets?.rows ?? []) {
+      adsetMap.set(`id:${a.id}`, a.campaignId ?? '');
+      const k = a.name.trim().toLowerCase();
+      const cur = byName.get(k);
+      if (!cur || rankOf(a) > cur.rank) byName.set(k, { campaignId: a.campaignId ?? '', rank: rankOf(a) });
+    }
+    for (const [k, v] of byName) adsetMap.set(`name:${k}`, v.campaignId);
+  }
+
+  const pays = await ctx.db.query(
+    // aprovadas pelo dia da aprovação; pendentes (Pix/boleto gerado e ainda não pago) pelo dia em que foram geradas,
+    // o mesmo critério do card "Pendentes" do Resumo
+    `SELECT status, amount_minor, currency, COALESCE(approved_at, created_at) AS at, utm_campaign, utm_content, utm_term, utm_medium, utm_id
+       FROM payments WHERE org_id = $1
+        AND ((status = 'approved' AND approved_at >= $2 AND approved_at < $3)
+          OR (status = 'pending' AND created_at >= $2 AND created_at < $3))`,
+    [org.id, w.startUtc, w.endUtc],
+  );
+  const fx = await FxTable.loadFor(ctx, [rep, data.currency, ...pays.rows.map((p) => String(p.currency ?? '').trim())], w.since, w.until);
+  const acc = data.rows.map(() => ({ sales: 0, revenue: 0n, unconverted: 0, pending: 0, pendingRevenue: 0n }));
+  const unattributed = { sales: 0, revenueMinor: 0n, noUtm: 0, unknownCampaign: 0, pending: 0, pendingRevenueMinor: 0n };
+  const rows = data.rows.map((r) => ({ id: r.id, name: r.name, rank: rankOf(r) }));
+  for (const p of pays.rows) {
+    // campo do próprio nível primeiro: conjunto = utm_medium ({{adset.name}}|{{adset.id}}), campanha = utm_campaign
+    const values: string[] = (q.level === 'adset'
+      ? [p.utm_medium, p.utm_content, p.utm_campaign, p.utm_term, p.utm_id]
+      : [p.utm_campaign, p.utm_id, p.utm_medium, p.utm_content, p.utm_term]).filter(Boolean);
+    if (q.level === 'campaign') {
+      // conjunto → campanha ("nome|id"): primeiro pelo ID do conjunto, depois pelo nome (campo do conjunto primeiro)
+      const parts = [p.utm_medium, p.utm_content, p.utm_term].filter(Boolean)
+        .flatMap((v) => [String(v).trim(), ...String(v).split('|').map((x) => x.trim())]).filter(Boolean);
+      const parent = parts.map((v) => adsetMap.get(`id:${v}`)).find(Boolean)
+        ?? parts.map((v) => adsetMap.get(`name:${v.toLowerCase()}`)).find(Boolean);
+      if (parent) values.push(parent);
+    }
+    // cotação do dia LOCAL da venda (mesmo critério do Resumo; antes usava o dia em UTC)
+    const day = localDate(p.at, org.timezone);
+    const pending = p.status === 'pending';
+    const value = p.amount_minor != null && p.currency ? fx.convert(BigInt(p.amount_minor), String(p.currency).trim(), rep, day) : null;
+    const i = matchUtmToRow(values, rows);
+    if (pending) {
+      if (i < 0) { unattributed.pending++; if (value?.converted) unattributed.pendingRevenueMinor += value.amountMinor; continue; }
+      acc[i]!.pending++;
+      if (value?.converted) acc[i]!.pendingRevenue += value.amountMinor;
+      continue;
+    }
+    if (i < 0) {
+      // venda que não casou com nenhuma campanha/conjunto da conta: entra na linha "Sem campanha identificada",
+      // para o total das Campanhas bater com o faturamento do Resumo
+      unattributed.sales++;
+      if (values.length === 0) unattributed.noUtm++; else unattributed.unknownCampaign++;
+      if (value?.converted) unattributed.revenueMinor += value.amountMinor;
+      continue;
+    }
+    acc[i]!.sales++;
+    if (value) {
+      if (value.converted) acc[i]!.revenue += value.amountMinor; else acc[i]!.unconverted++;
+    }
+  }
+
+  const fxDate = w.until;
+  const conv = (v: string) => fx.convert(metaMoneyToMinor(v, data!.currency), data!.currency, rep, fxDate);
+  const metaConvertible = fx.quote(data.currency, rep, fxDate) !== null;
+  return jsonSafe({
+    connected: true,
+    window: { since: w.since, until: w.until },
+    accountCurrency: data.currency,
+    reportingCurrency: rep,
+    fx: { date: fxDate, converted: metaConvertible, rate: fx.quote(data.currency, rep, fxDate)?.rate ?? null },
+    unattributed,
+    rows: data.rows.map((r, i) => ({
+      id: r.id, name: r.name, status: r.status, effectiveStatus: r.effectiveStatus, objective: r.objective,
+      campaignId: r.campaignId, campaignName: r.campaignName,
+      budget: r.dailyBudgetMinor != null
+        ? { type: 'daily', amountMinor: r.dailyBudgetMinor, currency: data!.currency }
+        : r.lifetimeBudgetMinor != null ? { type: 'lifetime', amountMinor: r.lifetimeBudgetMinor, currency: data!.currency } : null,
+      spendMinor: conv(r.spend).amountMinor,
+      cpcMinor: conv(r.cpc).amountMinor,
+      impressions: r.impressions, clicks: r.clicks, linkClicks: r.linkClicks, uniqueLinkClicks: r.uniqueLinkClicks, landingPageViews: r.landingPageViews, ctr: r.ctr,
+      meta: { purchases: r.purchases, revenueMinor: conv(r.revenue).amountMinor },
+      tracked: { sales: acc[i]!.sales, revenueMinor: acc[i]!.revenue, unconverted: acc[i]!.unconverted, pending: acc[i]!.pending, pendingRevenueMinor: acc[i]!.pendingRevenue },
+    })),
   });
 }
