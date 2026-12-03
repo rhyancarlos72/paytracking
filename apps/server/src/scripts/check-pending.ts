@@ -42,6 +42,16 @@ for (const org of orgs.rows) {
       byCampaign: (r.rows ?? []).filter((x: any) => x.tracked?.pending > 0).map((x: any) => ({ campaign: x.name, pending: x.tracked.pending, approved: x.tracked.sales })),
       pendingUtmCampaigns: unk.rows.map((x) => ({ utm_campaign: x.utm_campaign ?? '(sem utm)', n: x.n })),
     });
+    if (preset === 'last_7d') {
+      // a UTM falta mais nos pendentes do que nos aprovados? (por plataforma: indica webhook de pendente sem UTM)
+      const byProv = await pool.query(
+        `SELECT provider, status, count(*)::int AS n,
+                count(*) FILTER (WHERE COALESCE(utm_campaign, utm_medium, utm_content, utm_term, utm_id) IS NOT NULL)::int AS with_utm,
+                count(*) FILTER (WHERE status = 'approved' AND pending_at IS NOT NULL)::int AS were_pending
+           FROM payments WHERE org_id = $1 AND created_at >= $2 AND created_at < $3 AND status IN ('pending', 'approved')
+          GROUP BY 1, 2 ORDER BY 1, 2`, [org.id, w.startUtc, w.endUtc]);
+      out({ org: org.name, utmCoverageByProvider: byProv.rows });
+    }
   }
 }
 await pool.end();
