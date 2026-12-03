@@ -1,12 +1,12 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import clsx from 'clsx';
-import { ArrowDown, ArrowUp, ArrowUpDown, CircleDollarSign, Copy, Flame, Info, Megaphone, MousePointerClick, Pause, Pencil, Play, RefreshCw, Search, ShoppingBag, Target, TrendingDown, TrendingUp, Trophy, Wallet, X } from 'lucide-react';
+import { ArrowDown, ArrowUp, ArrowUpDown, CircleDollarSign, Clock, Copy, Flame, Info, Megaphone, MousePointerClick, Pause, Pencil, Play, RefreshCw, Search, ShoppingBag, Target, TrendingDown, TrendingUp, Trophy, Wallet, X } from 'lucide-react';
 import { useMemo, useState, type ReactNode } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { PeriodPicker, usePeriod } from '../components/period';
 import { PageHeader } from '../components/shell';
 import { useToast } from '../components/toast';
-import { Badge, Button, Callout, Card, EmptyState, ErrorState, Input, Segmented, Skeleton } from '../components/ui';
+import { Badge, Button, Callout, Card, ConfirmButton, EmptyState, ErrorState, Input, Segmented, Skeleton } from '../components/ui';
 import { get, post, qs } from '../lib/api';
 import { exponent, int, minorToNumber, money, pct, ratio } from '../lib/format';
 import { alias, Name, useNamesHidden } from '../lib/privacy';
@@ -16,12 +16,12 @@ interface Row {
   id: string; name: string; status: string; effectiveStatus: string; campaignId?: string; campaignName?: string;
   budget: { type: 'daily' | 'lifetime'; amountMinor: string; currency: string } | null;
   spendMinor: string; cpcMinor: string; impressions: number; clicks: number; linkClicks: number; uniqueLinkClicks?: number; landingPageViews: number; ctr: number;
-  meta: { purchases: number; revenueMinor: string }; tracked: { sales: number; revenueMinor: string; unconverted: number };
+  meta: { purchases: number; revenueMinor: string }; tracked: { sales: number; revenueMinor: string; unconverted: number; pending?: number; pendingRevenueMinor?: string };
 }
-interface Resp { connected: boolean; accountCurrency: string; reportingCurrency: string; fx: { date: string; converted: boolean; rate: string | null }; rows: Row[]; unattributed?: { sales: number; revenueMinor: string; noUtm: number; unknownCampaign: number } }
+interface Resp { connected: boolean; accountCurrency: string; reportingCurrency: string; fx: { date: string; converted: boolean; rate: string | null }; rows: Row[]; unattributed?: { sales: number; revenueMinor: string; noUtm: number; unknownCampaign: number; pending?: number; pendingRevenueMinor?: string } }
 
 type Source = 'tracked' | 'meta';
-type SortKey = 'name' | 'spend' | 'sales' | 'revenue' | 'roas' | 'cpa' | 'ctr' | 'cpc' | 'uclicks';
+type SortKey = 'name' | 'spend' | 'sales' | 'pending' | 'revenue' | 'roas' | 'cpa' | 'ctr' | 'cpc' | 'uclicks';
 
 /** Faixa de ROAS: prejuízo (< 1), no limite (1–2), lucrativo (2–3), excelente (≥ 3). */
 function roasTier(roas: number | null) {
@@ -95,22 +95,52 @@ export default function CampaignsPage() {
     },
   });
 
+  // duplicar várias de uma vez: uma por vez na Meta (evita bloqueio por excesso de pedidos), com progresso
+  const [bulk, setBulk] = useState<{ done: number; total: number } | null>(null);
+  const duplicateSelected = async () => {
+    const ids = [...selected];
+    if (!ids.length || bulk) return;
+    setBulk({ done: 0, total: ids.length });
+    let ok = 0; let adsets = 0; let ads = 0; let partial = 0; const errors: string[] = [];
+    for (const id of ids) {
+      try {
+        const d: any = await post(`/v1/meta/entities/${id}/duplicate`, { type: level });
+        ok++; adsets += d?.adsets ?? 0; ads += d?.ads ?? 0; partial += d?.failed ?? 0;
+      } catch (e) {
+        const name = q.data?.rows.find((r) => r.id === id)?.name ?? id;
+        errors.push(`${hideNames ? alias(kind, name) : name}: ${e instanceof Error ? e.message : 'erro'}`);
+      }
+      setBulk((b) => b && { ...b, done: b.done + 1 });
+    }
+    setBulk(null);
+    setSelected(new Set());
+    void qc.invalidateQueries({ queryKey: ['campaigns'] });
+    if (ok) {
+      const parts = [adsets ? `${adsets} conjunto(s)` : '', ads ? `${ads} anúncio(s)` : ''].filter(Boolean).join(' e ');
+      toast.ok(`${ok} ${ok === 1 ? kind : kind === 'campanha' ? 'campanhas' : 'conjuntos'} duplicad${kind === 'campanha' ? 'a' : 'o'}${ok === 1 ? '' : 's'} e já ativ${kind === 'campanha' ? 'a' : 'o'}${ok === 1 ? '' : 's'}`,
+        `${parts ? `Com ${parts}. ` : ''}As cópias aparecem aqui em instantes.`);
+    }
+    if (partial) toast.err(new Error('A Meta recusou parte dos itens.'), `${partial} item(ns) não foram copiados`);
+    if (errors.length) toast.err(new Error(errors.slice(0, 3).join(' · ')), `${errors.length} não ${errors.length === 1 ? 'foi duplicada' : 'foram duplicadas'}`);
+  };
+  const toggle = (id: string, on: boolean) => setSelected((p) => { const n = new Set(p); on ? n.add(id) : n.delete(id); return n; });
+
   const cur = s.currency;
   const all = useMemo(() => (q.data?.rows ?? []).map((r) => {
     const sales = source === 'tracked' ? r.tracked.sales : r.meta.purchases;
     const revenue = Number(source === 'tracked' ? r.tracked.revenueMinor : r.meta.revenueMinor);
     const spend = Number(r.spendMinor);
-    return { r, sales, revenue, spend, roas: spend > 0 ? revenue / spend : null, cpa: sales > 0 ? spend / sales : null, cpc: r.linkClicks > 0 ? spend / r.linkClicks : null, active: r.status === 'ACTIVE' };
+    return { r, sales, pending: r.tracked.pending ?? 0, pendingRevenue: Number(r.tracked.pendingRevenueMinor ?? 0), revenue, spend, roas: spend > 0 ? revenue / spend : null, cpa: sales > 0 ? spend / sales : null, cpc: r.linkClicks > 0 ? spend / r.linkClicks : null, active: r.status === 'ACTIVE' };
   }), [q.data, source]);
 
   const rows = useMemo(() => {
     const term = search.trim().toLowerCase();
     const list = all.filter((x) => (status === 'all' || (status === 'active') === x.active) && (!onlySales || x.sales > 0) && (!term || x.r.name.toLowerCase().includes(term) || (x.r.campaignName ?? '').toLowerCase().includes(term)));
-    const val = (x: (typeof list)[number]) => ({ name: x.r.name.toLowerCase(), spend: x.spend, sales: x.sales, revenue: x.revenue, roas: x.roas ?? -1, cpa: x.cpa ?? Infinity, ctr: x.r.ctr, cpc: x.cpc ?? Infinity, uclicks: x.r.uniqueLinkClicks ?? 0 })[sort.key];
+    const val = (x: (typeof list)[number]) => ({ name: x.r.name.toLowerCase(), spend: x.spend, sales: x.sales, pending: x.pending, revenue: x.revenue, roas: x.roas ?? -1, cpa: x.cpa ?? Infinity, ctr: x.r.ctr, cpc: x.cpc ?? Infinity, uclicks: x.r.uniqueLinkClicks ?? 0 })[sort.key];
     return [...list].sort((a, b) => (val(a) > val(b) ? 1 : val(a) < val(b) ? -1 : 0) * sort.dir);
   }, [all, sort, search, status, onlySales]);
 
-  const tot = rows.reduce((t, x) => ({ spend: t.spend + x.spend, revenue: t.revenue + x.revenue, sales: t.sales + x.sales, clicks: t.clicks + x.r.linkClicks, uclicks: t.uclicks + (x.r.uniqueLinkClicks ?? 0), lpv: t.lpv + x.r.landingPageViews }), { spend: 0, revenue: 0, sales: 0, clicks: 0, uclicks: 0, lpv: 0 });
+  const tot = rows.reduce((t, x) => ({ spend: t.spend + x.spend, revenue: t.revenue + x.revenue, sales: t.sales + x.sales, pending: t.pending + x.pending, pendingRevenue: t.pendingRevenue + x.pendingRevenue, clicks: t.clicks + x.r.linkClicks, uclicks: t.uclicks + (x.r.uniqueLinkClicks ?? 0), lpv: t.lpv + x.r.landingPageViews }), { spend: 0, revenue: 0, sales: 0, pending: 0, pendingRevenue: 0, clicks: 0, uclicks: 0, lpv: 0 });
   const totRoas = tot.spend > 0 ? tot.revenue / tot.spend : null;
   const profit = tot.revenue - tot.spend;
   const unconverted = (q.data?.rows ?? []).reduce((n, r) => n + (r.tracked.unconverted ?? 0), 0);
@@ -134,7 +164,7 @@ export default function CampaignsPage() {
   const busyId = act.isPending ? act.variables?.id : undefined;
   const actions = (r: Row, active: boolean) => {
     const label = hideNames ? alias(kind, r.name) : r.name;
-    const can = s.can('admin') && busyId !== r.id;
+    const can = s.can('admin') && busyId !== r.id && !bulk;
     return (
       <div className="inline-flex shrink-0 gap-1">
         <button type="button" aria-label={`${active ? 'Pausar' : 'Ativar'} ${label}`} title={active ? 'Pausar' : 'Ativar'} disabled={!can}
@@ -193,7 +223,7 @@ export default function CampaignsPage() {
                   { l: 'Receita', v: money(tot.revenue, cur), icon: <CircleDollarSign />, sub: source === 'tracked' ? 'vendas rastreadas' : 'atribuída pela Meta' },
                   { l: 'Resultado', v: money(profit, cur), icon: profit >= 0 ? <TrendingUp /> : <TrendingDown />, tone: tot.spend > 0 ? (profit >= 0 ? 'text-ok' : 'text-err') : undefined, sub: 'receita − investimento' },
                   { l: 'ROAS', v: ratio(totRoas), icon: <Target />, tone: totRoas === null ? undefined : totRoas >= 1 ? 'text-ok' : 'text-err', sub: roasTier(totRoas).label },
-                  { l: 'Vendas', v: int(tot.sales), icon: <ShoppingBag />, sub: tot.sales > 0 ? `CPA ${money(Math.round(tot.spend / tot.sales), cur)}` : 'sem vendas no período' },
+                  { l: 'Vendas', v: int(tot.sales), icon: <ShoppingBag />, sub: [tot.sales > 0 ? `CPA ${money(Math.round(tot.spend / tot.sales), cur)}` : 'sem vendas no período', tot.pending > 0 ? `${int(tot.pending)} pendente(s)` : ''].filter(Boolean).join(' · ') },
                   { l: 'Connect rate', v: tot.clicks > 0 ? pct(tot.lpv / tot.clicks) : '—', icon: <MousePointerClick />, sub: `${int(tot.clicks)} cliques no link${tot.clicks > 0 ? ` · CPC ${money(Math.round(tot.spend / tot.clicks), cur)}` : ''}` },
                 ].map((k) => (
                   <div key={k.l} className="p-4 sm:p-5">
@@ -256,6 +286,7 @@ export default function CampaignsPage() {
                   <select aria-label="Ordenar por" className="input h-10 w-auto cursor-pointer pl-9 pr-8"
                     value={`${sort.key}:${sort.dir}`} onChange={(e) => { const [k, d] = e.target.value.split(':'); setSort({ key: k as SortKey, dir: Number(d) as 1 | -1 }); }}>
                     <option value="sales:-1">Mais vendas</option>
+                    <option value="pending:-1">Mais pendentes</option>
                     <option value="revenue:-1">Maior receita</option>
                     <option value="roas:-1">Maior ROAS</option>
                     <option value="cpa:1">Menor CPA</option>
@@ -272,10 +303,24 @@ export default function CampaignsPage() {
                     Filtrado por {campaignIds.split(',').length} campanha(s) <X className="h-3.5 w-3.5" aria-label="Limpar filtro" />
                   </button>
                 )}
-                {level === 'campaign' && selected.size > 0 && (
-                  <Button size="sm" variant="primary" onClick={() => { const n = new URLSearchParams(sp); n.set('nivel', 'adset'); n.set('campanhas', [...selected].join(',')); setSp(n); setSelected(new Set()); }}>
-                    Ver conjuntos de {selected.size} campanha(s)
-                  </Button>
+                {(selected.size > 0 || bulk) && (
+                  <div className="flex w-full flex-wrap items-center gap-2 rounded-xl border border-primary/30 bg-primary/5 px-3 py-2 md:w-auto">
+                    <span className="text-[13px] font-semibold">{bulk ? `Duplicando ${bulk.done + 1 > bulk.total ? bulk.total : bulk.done + 1} de ${bulk.total}…` : `${int(selected.size)} selecionad${kind === 'campanha' ? 'a' : 'o'}(s)`}</span>
+                    {s.can('admin') && (
+                      <ConfirmButton size="sm" variant="primary" icon={<Copy className="h-4 w-4" />} loading={!!bulk} disabled={!!bulk}
+                        title={`Duplicar ${selected.size} ${selected.size === 1 ? kind : kind === 'campanha' ? 'campanhas' : 'conjuntos'}?`}
+                        description={`Cada ${kind} ganha uma cópia com os mesmos ${level === 'campaign' ? 'conjuntos e anúncios' : 'anúncios'}. As cópias já nascem ativas e começam a gastar.`}
+                        confirmLabel="Duplicar" onConfirm={() => { void duplicateSelected(); }}>
+                        Duplicar {selected.size > 1 ? `as ${selected.size}` : ''}
+                      </ConfirmButton>
+                    )}
+                    {level === 'campaign' && !bulk && (
+                      <Button size="sm" onClick={() => { const n = new URLSearchParams(sp); n.set('nivel', 'adset'); n.set('campanhas', [...selected].join(',')); setSp(n); setSelected(new Set()); }}>
+                        Ver conjuntos
+                      </Button>
+                    )}
+                    {!bulk && <button type="button" onClick={() => setSelected(new Set())} className="inline-flex h-8 items-center gap-1 rounded-lg px-2 text-xs text-muted hover:bg-surface-2 hover:text-fg"><X className="h-3.5 w-3.5" aria-hidden />Limpar</button>}
+                  </div>
                 )}
               </div>
               <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
@@ -299,22 +344,24 @@ export default function CampaignsPage() {
                   <>
                     {/* celular: cartões */}
                     <ul className="divide-y divide-border md:hidden">
-                      {rows.map(({ r, sales, revenue, spend, roas, cpa, cpc, active }) => (
-                        <li key={r.id} className={clsx('p-4', spend > 0 && sales === 0 && 'bg-err/[0.03]')}>
+                      {rows.map(({ r, sales, pending, revenue, spend, roas, cpa, cpc, active }) => (
+                        <li key={r.id} className={clsx('p-4', spend > 0 && sales === 0 && 'bg-err/[0.03]', selected.has(r.id) && 'bg-primary/[0.05]')}>
                           <div className="flex items-start justify-between gap-3">
                             <div className="min-w-0">
                               <p className="flex items-center gap-2 font-semibold">
+                                <input type="checkbox" aria-label={`Selecionar ${hideNames ? alias(kind, r.name) : r.name}`} className="h-5 w-5 shrink-0 accent-[rgb(var(--primary))]" checked={selected.has(r.id)} disabled={!!bulk}
+                                  onChange={(e) => toggle(r.id, e.target.checked)} />
                                 {actions(r, active)}
                                 {level === 'campaign' ? <button className="min-w-0 truncate text-left hover:text-primary" onClick={() => drill(r.id)}><Name kind={kind} value={r.name} /></button> : <Name kind={kind} value={r.name} className="min-w-0 truncate" />}
                               </p>
-                              <p className="ml-[76px] truncate text-xs text-muted">
+                              <p className="ml-[104px] truncate text-xs text-muted">
                                 <span className={active ? 'text-ok' : ''}>{active ? 'Ativa' : 'Pausada'}</span>{r.campaignName && <> · <Name kind="campanha" value={r.campaignName} /></>}
                               </p>
                             </div>
                             <RoasPill roas={roas} />
                           </div>
                           <dl className="mt-3 grid grid-cols-2 gap-2 text-center min-[400px]:grid-cols-4">
-                            {[['Gasto', money(spend, cur)], ['CPA', cpa !== null ? money(Math.round(cpa), cur) : '—'], ['Vendas', int(sales)], ['Receita', money(revenue, cur)]].map(([l, v]) => (
+                            {([['Gasto', money(spend, cur)], ['CPA', cpa !== null ? money(Math.round(cpa), cur) : '—'], ['Vendas', <>{int(sales)}{pending > 0 && <span className="ml-1 text-[11px] font-medium text-warn">+{int(pending)} pend.</span>}</>], ['Receita', money(revenue, cur)]] as const).map(([l, v]) => (
                               <div key={l} className="min-w-0 rounded-xl bg-surface-2/60 px-1.5 py-2"><dt className="text-[11px] text-muted">{l}</dt><dd className="num mt-0.5 truncate text-[13px] font-semibold">{v}</dd></div>
                             ))}
                           </dl>
@@ -328,21 +375,24 @@ export default function CampaignsPage() {
 
                     {/* computador: tabela */}
                     <div className="hidden overflow-x-auto md:block">
-                      <table className="table-base min-w-[1040px] [&_td]:px-3 [&_th]:px-3 [&_th]:whitespace-nowrap">
+                      <table className="table-base min-w-[1120px] [&_td]:px-3 [&_th]:px-3 [&_th]:whitespace-nowrap">
                         <thead><tr>
-                          {level === 'campaign' && <th className="w-10"><span className="sr-only">Selecionar</span></th>}
+                          <th className="w-10">
+                            <input type="checkbox" aria-label={`Selecionar tod${kind === 'campanha' ? 'as' : 'os'} da lista`} className="h-4 w-4 accent-[rgb(var(--primary))]" disabled={!!bulk}
+                              checked={rows.length > 0 && rows.every((x) => selected.has(x.r.id))}
+                              ref={(el) => { if (el) el.indeterminate = rows.some((x) => selected.has(x.r.id)) && !rows.every((x) => selected.has(x.r.id)); }}
+                              onChange={(e) => setSelected(e.target.checked ? new Set(rows.map((x) => x.r.id)) : new Set())} />
+                          </th>
                           {header('name', level === 'campaign' ? 'Campanha' : 'Conjunto', false)}
                           <th>Orçamento</th>
-                          {header('spend', 'Gasto')}{header('cpa', 'CPA')}{header('sales', 'Vendas')}{header('revenue', 'Receita')}{header('roas', 'ROAS')}
+                          {header('spend', 'Gasto')}{header('cpa', 'CPA')}{header('sales', 'Vendas')}{header('pending', 'Pendentes')}{header('revenue', 'Receita')}{header('roas', 'ROAS')}
                           {header('ctr', 'CTR')}{header('cpc', 'CPC')}{header('uclicks', 'Únicos')}<th className="text-right">Connect</th>
                         </tr></thead>
                         <tbody>
-                          {rows.map(({ r, sales, revenue, spend, roas, cpa, cpc, active }) => (
-                            <tr key={r.id} className={clsx('group', spend > 0 && sales === 0 && 'bg-err/[0.03]')}>
-                              {level === 'campaign' && (
-                                <td><input type="checkbox" aria-label={`Selecionar ${hideNames ? alias(kind, r.name) : r.name}`} className="h-4 w-4 accent-[rgb(var(--primary))]" checked={selected.has(r.id)}
-                                  onChange={(e) => setSelected((p) => { const n = new Set(p); e.target.checked ? n.add(r.id) : n.delete(r.id); return n; })} /></td>
-                              )}
+                          {rows.map(({ r, sales, pending, pendingRevenue, revenue, spend, roas, cpa, cpc, active }) => (
+                            <tr key={r.id} className={clsx('group', spend > 0 && sales === 0 && 'bg-err/[0.03]', selected.has(r.id) && 'bg-primary/[0.05]')}>
+                              <td><input type="checkbox" aria-label={`Selecionar ${hideNames ? alias(kind, r.name) : r.name}`} className="h-4 w-4 accent-[rgb(var(--primary))]" checked={selected.has(r.id)} disabled={!!bulk}
+                                onChange={(e) => toggle(r.id, e.target.checked)} /></td>
                               <td className="max-w-[230px] xl:max-w-[260px] 2xl:max-w-[440px]">
                                 <div className="flex items-center gap-2.5">
                                   <span className={clsx('h-8 w-1 shrink-0 rounded-full', roasTier(roas).bar)} aria-hidden />
@@ -369,6 +419,9 @@ export default function CampaignsPage() {
                               </td>
                               <td className="num text-right">{cpa !== null ? money(Math.round(cpa), cur) : '—'}</td>
                               <td className="num text-right font-semibold">{int(sales)}</td>
+                              <td className="num text-right" title={pending > 0 ? `${int(pending)} Pix/boleto gerado(s) e ainda não pago(s) · ${money(pendingRevenue, cur)}` : 'Nenhum Pix/boleto aguardando pagamento'}>
+                                {pending > 0 ? <span className="inline-flex items-center gap-1 text-warn"><Clock className="h-3.5 w-3.5" aria-hidden />{int(pending)}</span> : <span className="text-subtle">0</span>}
+                              </td>
                               <td className="num text-right">{money(revenue, cur)}</td>
                               <td className="text-right"><RoasPill roas={roas} /></td>
                               <td className="num text-right">{pct(r.ctr / 100, 2)}</td>
@@ -380,12 +433,13 @@ export default function CampaignsPage() {
                         </tbody>
                         <tfoot>
                           <tr className="bg-surface-2/60 font-semibold">
-                            {level === 'campaign' && <td className="border-t border-border px-4 py-3" />}
+                            <td className="border-t border-border px-4 py-3" />
                             <td className="border-t border-border px-4 py-3">Total ({int(rows.length)})</td>
                             <td className="border-t border-border px-4 py-3" />
                             <td className="num border-t border-border px-4 py-3 text-right">{money(tot.spend, cur)}</td>
                             <td className="num border-t border-border px-4 py-3 text-right">{tot.sales > 0 ? money(Math.round(tot.spend / tot.sales), cur) : '—'}</td>
                             <td className="num border-t border-border px-4 py-3 text-right">{int(tot.sales)}</td>
+                            <td className="num border-t border-border px-4 py-3 text-right" title={`${money(tot.pendingRevenue, cur)} aguardando pagamento`}>{int(tot.pending)}</td>
                             <td className="num border-t border-border px-4 py-3 text-right">{money(tot.revenue, cur)}</td>
                             <td className="border-t border-border px-4 py-3 text-right"><RoasPill roas={totRoas} /></td>
                             <td className="border-t border-border px-4 py-3" />
@@ -407,6 +461,7 @@ export default function CampaignsPage() {
                     {q.data.unattributed.noUtm > 0 && <>{int(q.data.unattributed.noUtm)} sem UTM (orgânico, link direto ou UTM perdida no caminho). </>}
                     {q.data.unattributed.unknownCampaign > 0 && <>{int(q.data.unattributed.unknownCampaign)} com UTM de {level === 'campaign' ? 'campanha' : 'conjunto'} que não está nesta conta (outra conta de anúncios, nome trocado ou excluída). </>}
                     Somadas às campanhas, dão o faturamento total do Resumo.
+                    {(q.data.unattributed.pending ?? 0) > 0 && <> Além disso, {int(q.data.unattributed.pending!)} pendente(s) sem campanha.</>}
                   </p>
                 </div>
                 <p className="num shrink-0 text-right text-sm">Total geral: <strong>{money(tot.revenue + Number(q.data.unattributed.revenueMinor), cur)}</strong></p>

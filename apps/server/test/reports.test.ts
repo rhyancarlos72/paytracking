@@ -338,11 +338,14 @@ describe('auditoria: faturamento, líquido e lucro batem em todas as telas', () 
     await checkout(ck.token, { event: 'paid', transaction_id: 'U-1', value: 100, tracking: { utm_campaign: 'Black|120000000000001' } });
     await checkout(ck.token, { event: 'paid', transaction_id: 'U-2', value: 40 });                                                 // sem UTM
     await checkout(ck.token, { event: 'paid', transaction_id: 'U-3', value: 60, tracking: { utm_campaign: 'Antiga|120000000000999' } }); // campanha de outra conta
+    // Pix gerado e ainda não pago: conta como pendente da campanha, não como venda
+    await checkout(ck.token, { event: 'pix_generated', transaction_id: 'P-1', value: 70, tracking: { utm_campaign: 'Black|120000000000001' } });
+    await checkout(ck.token, { event: 'pix_generated', transaction_id: 'P-2', value: 25 });
     env.fake.on(/act_9\/campaigns/, () => json(200, { data: [{ id: '120000000000001', name: 'Black', status: 'ACTIVE', insights: { data: [{ spend: '30.00', impressions: '1', clicks: '1' }] } }] }));
     env.fake.on(/act_9\/adsets/, () => json(200, { data: [] }));
     const r = (await acc.client.get('/v1/meta/campaigns?preset=today')).data;
-    expect(r.rows[0].tracked).toMatchObject({ sales: 1, revenueMinor: '10000' });
-    expect(r.unattributed).toEqual({ sales: 2, revenueMinor: '10000', noUtm: 1, unknownCampaign: 1 });
+    expect(r.rows[0].tracked).toMatchObject({ sales: 1, revenueMinor: '10000', pending: 1, pendingRevenueMinor: '7000' });
+    expect(r.unattributed).toEqual({ sales: 2, revenueMinor: '10000', noUtm: 1, unknownCampaign: 1, pending: 1, pendingRevenueMinor: '2500' });
     const c = (await acc.client.get('/v1/reports/dashboard?preset=today')).data.current;
     expect(BigInt(r.rows[0].tracked.revenueMinor) + BigInt(r.unattributed.revenueMinor)).toBe(BigInt(c.revenueMinor));
   });
