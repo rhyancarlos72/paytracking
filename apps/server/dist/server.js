@@ -99090,6 +99090,8 @@ Canonical: ${ctx.config.APP_URL.replace(/\/$/, "")}/.well-known/security.txt
       wildcard: false,
       maxAge: "1h",
       index: false,
+      preCompressed: true,
+      // entrega o .br/.gz gerado no build quando o navegador aceita
       setHeaders(res, filePath) {
         if (/(?:^|[\\/])(?:sw\.js|manifest\.webmanifest)$/.test(filePath)) res.header("Cache-Control", "no-cache");
         else if (/\.apk$/i.test(filePath)) {
