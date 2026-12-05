@@ -118,6 +118,66 @@ import {
     });
   };
 
+  // ---- Cópia para a API de Conversões de eventos que a PRÓPRIA página dispara pelo fbq
+  // (ex.: fbq('track', 'CompleteRegistration') no formulário de inscrição). Vai com o MESMO event_id
+  // (a Meta deduplica). O servidor só aceita nos pixels que ligaram a cópia desse evento.
+  const MIRROR: Record<string, string> = { CompleteRegistration: 'complete_registration' };
+  const pageMatch: Dict = {}; // correspondência avançada que a página passou no fbq('init') deste pixel
+  const mirrored = new Set<unknown[]>();
+  const inspect = (args: unknown[]): unknown[] => {
+    if (mirrored.has(args)) return args;
+    const cmd = args[0];
+    if (cmd === 'init' && String(args[1]) === PIXEL_ID && args[2] && typeof args[2] === 'object') {
+      const d = args[2] as Dict;
+      const keys: Record<string, string> = { em: 'email', ph: 'phone', fn: 'first_name', ln: 'last_name', ct: 'city', st: 'state', zp: 'zip' };
+      for (const k of Object.keys(keys)) if (typeof d[k] === 'string' && d[k]) pageMatch[keys[k]!] = d[k];
+      return args;
+    }
+    let name: string; let params: unknown; let opts: unknown; let at: number;
+    if (cmd === 'track') { name = String(args[1]); params = args[2]; opts = args[3]; at = 3; }
+    else if (cmd === 'trackSingle' && String(args[1]) === PIXEL_ID) { name = String(args[2]); params = args[3]; opts = args[4]; at = 4; }
+    else return args;
+    const ev = MIRROR[name];
+    if (!ev) return args;
+    const o = opts && typeof opts === 'object' ? { ...(opts as Dict) } : {};
+    const id = typeof o.eventID === 'string' && o.eventID ? o.eventID : genEventId();
+    o.eventID = id;
+    const out = args.slice(0, at);
+    while (out.length < at) out.push({});
+    out[at - 1] = params && typeof params === 'object' ? params : {};
+    out.push(o);
+    mirrored.add(out);
+    const p = (out[at - 1] ?? {}) as Dict;
+    const extra: Dict = { ...pageMatch };
+    if (p.value !== undefined) extra.value = p.value;
+    if (typeof p.currency === 'string') extra.currency = p.currency;
+    log(`Pixel da página ${name} ${id} → copiado para a CAPI`, 'ok');
+    sendToServer(ev, id, extra);
+    return out;
+  };
+  try {
+    const w = window as any;
+    const original = w.fbq;
+    if (typeof original === 'function' && !original.__ptMirror) {
+      // chamadas feitas antes do pixel.js carregar (ainda na fila do fbq)
+      // (cada item é um "arguments": vira lista; só é trocado na fila quando a chamada ganhou o eventID)
+      if (Array.isArray(original.queue)) {
+        original.queue.forEach((a: unknown, i: number) => {
+          if (!a || typeof (a as ArrayLike<unknown>).length !== 'number') return;
+          const list = Array.prototype.slice.call(a) as unknown[];
+          const out = inspect(list);
+          if (out !== list) original.queue[i] = out;
+        });
+      }
+      // Proxy: todo o resto (fila, callMethod, version…) continua sendo o fbq original
+      const proxied = new Proxy(original, {
+        apply: (target, self, args: unknown[]) => Reflect.apply(target, self, inspect(args)),
+        get: (target, prop, recv) => (prop === '__ptMirror' ? true : Reflect.get(target, prop, recv)),
+      });
+      w.fbq = proxied;
+    }
+  } catch { /* navegador sem Proxy: segue sem a cópia */ }
+
   // ---- PageView
   // O snippet novo já disparou o PageView da Meta logo no início da página (connect rate) e guardou o event_id:
   // aqui só reaproveitamos esse id na CAPI (mesmo event_id = deduplicação). Snippet antigo: dispara normalmente.

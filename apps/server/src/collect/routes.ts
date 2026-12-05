@@ -1,7 +1,7 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { randomUUID } from 'node:crypto';
 import { tx } from '@pt/db';
-import { BROWSER_EVENTS, buildServerEvent, mapEventName, normalizeCurrency, parseAmount, UTM_KEYS } from '@pt/domain';
+import { BROWSER_EVENTS, buildServerEvent, mapEventName, mapMirrorEvent, normalizeCurrency, parseAmount, UTM_KEYS } from '@pt/domain';
 import type { Ctx } from '../context.js';
 import { enqueueCapi } from '../capi/outbox.js';
 import { wakeDispatcher } from '../capi/wake.js';
@@ -17,7 +17,7 @@ import { findIdentity, rememberIdentity } from '../tracking/identity.js';
 
 interface PixelRow {
   id: string; org_id: string; meta_pixel_id: string; currency: string; country: string | null; active: boolean;
-  capi_token_enc: string | null; allowed_origins: string[];
+  capi_token_enc: string | null; allowed_origins: string[]; mirror_events: string[];
 }
 
 /** Limitador em memória por instância (evita escrita no banco a cada evento). */
@@ -63,8 +63,20 @@ export function collectRoutes(app: FastifyInstance, ctx: Ctx) {
     pixelCache.set(ck, { at: Date.now(), row });
     return row;
   }
+  // banco ainda sem a migração 014 (coluna mirror_events): segue funcionando, só sem a cópia de eventos
+  let mirrorCol = true;
   async function pixelByKeyDb(key: string, legacyToken: string): Promise<PixelRow | null> {
-    const cols = 'p.id, p.org_id, p.meta_pixel_id, p.currency, p.country, p.active, p.capi_token_enc, p.allowed_origins';
+    try {
+      return await pixelByKeyQuery(key, legacyToken);
+    } catch (e) {
+      if (!mirrorCol || (e as { code?: string }).code !== '42703') throw e;
+      mirrorCol = false;
+      ctx.log.warn({}, 'coluna pixels.mirror_events ausente: rode as migrações');
+      return pixelByKeyQuery(key, legacyToken);
+    }
+  }
+  async function pixelByKeyQuery(key: string, legacyToken: string): Promise<PixelRow | null> {
+    const cols = `p.id, p.org_id, p.meta_pixel_id, p.currency, p.country, p.active, p.capi_token_enc, p.allowed_origins${mirrorCol ? ', p.mirror_events' : ''}`;
     if (key && !key.startsWith('itk_')) {
       const r = await ctx.db.query(`SELECT ${cols} FROM pixels p WHERE p.public_key = $1`, [key]);
       return r.rows[0] ?? null;
@@ -100,9 +112,13 @@ export function collectRoutes(app: FastifyInstance, ctx: Ctx) {
     else if (req.rawBody) {
       try { body = JSON.parse(req.rawBody); } catch { body = {}; }
     }
-    const eventName = mapEventName(String(body.event ?? body.event_name ?? 'page_view'));
+    const rawEvent = String(body.event ?? body.event_name ?? 'page_view');
+    const mirror = mapMirrorEvent(rawEvent);
+    // evento copiado do fbq da página: só nos pixels que ligaram a cópia desse evento
+    if (mirror && !(pixel.mirror_events ?? []).includes(mirror)) return reply.send({ success: true, queued: false, ignored: true, reason: 'mirror_off' });
+    const eventName = mirror ?? mapEventName(rawEvent);
     if (!eventName) return reply.send({ success: true, queued: false, ignored: true });
-    if (!BROWSER_EVENTS.includes(eventName)) {
+    if (!mirror && !BROWSER_EVENTS.includes(eventName)) {
       return reply.code(422).send({ success: false, error: `${eventName} must be sent via server webhook` });
     }
     let eventId = str(body.event_id, 200);

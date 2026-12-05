@@ -4,7 +4,7 @@
  */
 
 export const META_EVENTS = [
-  'PageView', 'ViewContent', 'AddToCart', 'InitiateCheckout', 'AddPaymentInfo', 'Lead', 'Purchase', 'Refund',
+  'PageView', 'ViewContent', 'AddToCart', 'InitiateCheckout', 'AddPaymentInfo', 'Lead', 'Purchase', 'Refund', 'CompleteRegistration',
 ] as const;
 export type MetaEventName = (typeof META_EVENTS)[number];
 
@@ -43,6 +43,18 @@ add('PageView', ['page_view', 'pageview', 'page.view', 'page_viewed']);
 add('AddToCart', ['add_to_cart', 'addtocart', 'cart', 'adicionar_carrinho']);
 add('ViewContent', ['view_content', 'viewcontent', 'content_view', 'produto_visualizado']);
 add('AddPaymentInfo', ['add_payment_info', 'addpaymentinfo']);
+
+/**
+ * Eventos que o pixel.js só COPIA para a API de Conversões quando a própria página os dispara pelo
+ * fbq (ex.: fbq('track', 'CompleteRegistration')). Valem só nos pixels que ligaram a cópia
+ * (pixels.mirror_events) e ficam fora do mapa geral: um webhook com esse nome não vira venda.
+ */
+export const MIRROR_EVENTS = ['CompleteRegistration'] as const;
+export type MirrorEventName = (typeof MIRROR_EVENTS)[number];
+export function mapMirrorEvent(raw: string): MirrorEventName | null {
+  const k = normalizeEventKey(raw ?? '').replace(/_/g, '');
+  return k === 'completeregistration' ? 'CompleteRegistration' : null;
+}
 
 export function mapEventName(raw: string): MetaEventName | null {
   if (!raw) return null;
