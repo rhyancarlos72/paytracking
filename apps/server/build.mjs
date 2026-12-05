@@ -3,7 +3,7 @@ import { cpSync, existsSync, rmSync, writeFileSync } from 'node:fs';
 // Bundle autossuficiente: pacotes do workspace e dependências npm embutidos, para que a pasta
 // dist rode sozinha (hospedagens por painel podem publicar só a pasta de saída, sem node_modules).
 await build({
-  entryPoints: { server: 'src/server.ts', worker: 'src/worker-main.ts', 'scripts/migrate': 'src/scripts/migrate.ts', 'scripts/import-legacy': 'src/scripts/import-legacy.ts', 'scripts/check-pending': 'src/scripts/check-pending.ts' },
+  entryPoints: { server: 'src/server.ts', worker: 'src/worker-main.ts', 'scripts/migrate': 'src/scripts/migrate.ts', 'scripts/import-legacy': 'src/scripts/import-legacy.ts', 'scripts/check-pending': 'src/scripts/check-pending.ts', 'scripts/check-event-quality': 'src/scripts/check-event-quality.ts' },
   outdir: 'dist', bundle: true, platform: 'node', target: 'node22', format: 'esm', sourcemap: true,
   // pg-native é opcional no pg (só carregado se pedido); cpu-features é opcional no ssh2/mysql2
   external: ['pg-native', 'cpu-features'], logLevel: 'info',

@@ -1,0 +1,15 @@
+# Conferência avulsa (somente leitura): qualidade dos eventos de um pixel. Roda uma vez e para.
+# Imprime só contagens, coberturas e as notas da Meta (nenhum dado de cliente).
+services:
+  check:
+    image: node:22-bookworm-slim
+    restart: "no"
+    working_dir: /app
+    command: ["node", "--env-file=/run/pt.env", "/app/scripts/check-event-quality.js"]
+    environment:
+      NODE_ENV: production
+      PIXEL_MATCH: "prime fin"
+      EVENT: CompleteRegistration
+    volumes:
+      - /opt/paytracking/app:/app:ro
+      - /opt/paytracking/pt.env:/run/pt.env:ro
