@@ -24693,7 +24693,7 @@ for (const [t, col] of [
   ["pixels", "created_at"],
   ["integrations", "created_at"],
   ["payments", "created_at"],
-  ["tracking_events", "created_at"],
+  ["tracking_events", "received_at"],
   ["capi_outbox", "created_at"],
   ["meta_connections", "created_at"],
   ["schema_migrations", "applied_at"]
@@ -24705,12 +24705,12 @@ for (const [t, col] of [
     out({ tabela: t, erro: e.message });
   }
 }
-var h = await pool.query(`SELECT date_trunc('hour', created_at) AS hora, count(*)::int AS eventos FROM tracking_events
-  WHERE created_at > now() - interval '12 hours' GROUP BY 1 ORDER BY 1`);
+var h = await pool.query(`SELECT date_trunc('hour', received_at) AS hora, count(*)::int AS eventos FROM tracking_events
+  WHERE received_at > now() - interval '12 hours' GROUP BY 1 ORDER BY 1`);
 out({ eventosPorHora: h.rows.map((r) => `${new Date(r.hora).toISOString().slice(5, 13)}h=${r.eventos}`) });
-var p = await pool.query(`SELECT date_trunc('hour', created_at) AS hora, count(*)::int AS n FROM payments
-  WHERE created_at > now() - interval '12 hours' GROUP BY 1 ORDER BY 1`);
-out({ vendasPorHora: p.rows.map((r) => `${new Date(r.hora).toISOString().slice(5, 13)}h=${r.n}`) });
+var p = await pool.query(`SELECT date_trunc('hour', COALESCE(updated_at, created_at)) AS hora, count(*)::int AS n FROM payments
+  WHERE COALESCE(updated_at, created_at) > now() - interval '24 hours' GROUP BY 1 ORDER BY 1`);
+out({ vendasAtualizadasPorHora24h: p.rows.map((r) => `${new Date(r.hora).toISOString().slice(5, 13)}h=${r.n}`) });
 var o = await pool.query(`SELECT status, count(*)::int AS n FROM capi_outbox WHERE created_at > now() - interval '12 hours' GROUP BY 1`);
 out({ envioMeta12h: o.rows });
 await pool.end();
