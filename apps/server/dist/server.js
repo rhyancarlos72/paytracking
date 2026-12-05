@@ -93350,6 +93350,10 @@ add("PageView", ["page_view", "pageview", "page.view", "page_viewed"]);
 add("AddToCart", ["add_to_cart", "addtocart", "cart", "adicionar_carrinho"]);
 add("ViewContent", ["view_content", "viewcontent", "content_view", "produto_visualizado"]);
 add("AddPaymentInfo", ["add_payment_info", "addpaymentinfo"]);
+function mapMirrorEvent(raw) {
+  const k = normalizeEventKey(raw ?? "").replace(/_/g, "");
+  return k === "completeregistration" ? "CompleteRegistration" : null;
+}
 function mapEventName(raw) {
   if (!raw) return null;
   const key = normalizeEventKey(raw);
@@ -95925,8 +95929,19 @@ function collectRoutes(app, ctx) {
     pixelCache.set(ck, { at: Date.now(), row });
     return row;
   }
+  let mirrorCol = true;
   async function pixelByKeyDb(key, legacyToken) {
-    const cols = "p.id, p.org_id, p.meta_pixel_id, p.currency, p.country, p.active, p.capi_token_enc, p.allowed_origins";
+    try {
+      return await pixelByKeyQuery(key, legacyToken);
+    } catch (e) {
+      if (!mirrorCol || e.code !== "42703") throw e;
+      mirrorCol = false;
+      ctx.log.warn({}, "coluna pixels.mirror_events ausente: rode as migra\xE7\xF5es");
+      return pixelByKeyQuery(key, legacyToken);
+    }
+  }
+  async function pixelByKeyQuery(key, legacyToken) {
+    const cols = `p.id, p.org_id, p.meta_pixel_id, p.currency, p.country, p.active, p.capi_token_enc, p.allowed_origins${mirrorCol ? ", p.mirror_events" : ""}`;
     if (key && !key.startsWith("itk_")) {
       const r2 = await ctx.db.query(`SELECT ${cols} FROM pixels p WHERE p.public_key = $1`, [key]);
       return r2.rows[0] ?? null;
@@ -95963,9 +95978,12 @@ function collectRoutes(app, ctx) {
         body = {};
       }
     }
-    const eventName = mapEventName(String(body.event ?? body.event_name ?? "page_view"));
+    const rawEvent = String(body.event ?? body.event_name ?? "page_view");
+    const mirror = mapMirrorEvent(rawEvent);
+    if (mirror && !(pixel.mirror_events ?? []).includes(mirror)) return reply.send({ success: true, queued: false, ignored: true, reason: "mirror_off" });
+    const eventName = mirror ?? mapEventName(rawEvent);
     if (!eventName) return reply.send({ success: true, queued: false, ignored: true });
-    if (!BROWSER_EVENTS.includes(eventName)) {
+    if (!mirror && !BROWSER_EVENTS.includes(eventName)) {
       return reply.code(422).send({ success: false, error: `${eventName} must be sent via server webhook` });
     }
     let eventId = str(body.event_id, 200);
