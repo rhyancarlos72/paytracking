@@ -1,0 +1,13 @@
+# Aplica as migrações pendentes do banco (idempotente: só o que falta). Roda uma vez e para.
+services:
+  migrate:
+    image: node:22-bookworm-slim
+    restart: "no"
+    working_dir: /app
+    command: ["node", "--env-file=/run/pt.env", "/app/scripts/migrate.js"]
+    environment:
+      NODE_ENV: production
+      MIGRATIONS_DIR: /app/migrations
+    volumes:
+      - /opt/paytracking/app:/app:ro
+      - /opt/paytracking/pt.env:/run/pt.env:ro
