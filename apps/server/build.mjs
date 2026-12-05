@@ -1,5 +1,6 @@
 import { build } from 'esbuild';
-import { cpSync, existsSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { brotliCompressSync, constants, gzipSync } from 'node:zlib';
 // Bundle autossuficiente: pacotes do workspace e dependências npm embutidos, para que a pasta
 // dist rode sozinha (hospedagens por painel podem publicar só a pasta de saída, sem node_modules).
 await build({
@@ -20,6 +21,26 @@ for (const [from, to] of [['../web/dist', 'dist/web'], ['../../packages/pixel/di
   if (existsSync(from)) cpSync(from, to, { recursive: true });
   else console.warn(`aviso: ${from} não existe — rode o build completo (pnpm run build) na raiz`);
 }
+// versões comprimidas (.br e .gz) dos arquivos de texto do painel: o servidor entrega a menor que o navegador aceita.
+// No VPS ninguém comprime no caminho (a hospedagem antiga comprimia sozinha) e o JS/CSS ia ~3x maior.
+const TEXT = /\.(js|mjs|css|html|svg|json|webmanifest|txt|xml|map)$/i;
+let saved = 0;
+const compressDir = (dir) => {
+  if (!existsSync(dir)) return;
+  for (const name of readdirSync(dir)) {
+    const f = `${dir}/${name}`;
+    if (statSync(f).isDirectory()) { compressDir(f); continue; }
+    if (!TEXT.test(name) || statSync(f).size < 1024) continue;
+    const raw = readFileSync(f);
+    const br = brotliCompressSync(raw, { params: { [constants.BROTLI_PARAM_QUALITY]: 11, [constants.BROTLI_PARAM_SIZE_HINT]: raw.length } });
+    const gz = gzipSync(raw, { level: 9 });
+    if (br.length < raw.length * 0.9) writeFileSync(`${f}.br`, br);
+    if (gz.length < raw.length * 0.9) writeFileSync(`${f}.gz`, gz);
+    saved += raw.length - br.length;
+  }
+};
+compressDir('dist/web');
+console.log(`server: painel comprimido (${Math.round(saved / 1024)} KB a menos com brotli)`);
 // a pasta dist publicada sozinha continua ESM e com `npm start`
 writeFileSync('dist/package.json', JSON.stringify({ name: 'paytracking-server', private: true, type: 'module', scripts: { start: 'node server.js' } }, null, 2) + '\n');
 console.log('server: build ok');

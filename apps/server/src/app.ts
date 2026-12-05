@@ -297,6 +297,7 @@ export async function buildApp(ctx: Ctx): Promise<FastifyInstance> {
   if (existsSync(path.join(webDir, 'index.html'))) {
     await app.register(fastifyStatic, {
       root: webDir, wildcard: false, maxAge: '1h', index: false,
+      preCompressed: true, // entrega o .br/.gz gerado no build quando o navegador aceita
       setHeaders(res, filePath) {
         // service worker e manifest sempre revalidados (senão o celular fica com a versão antiga)
         if (/(?:^|[\\/])(?:sw\.js|manifest\.webmanifest)$/.test(filePath)) res.header('Cache-Control', 'no-cache');
