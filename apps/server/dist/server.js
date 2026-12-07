@@ -92803,6 +92803,29 @@ async function sendPushToUser(ctx, userId, orgId, payload) {
   return deliver(ctx, subs.rows, payload);
 }
 
+// src/notifications/style.ts
+var DEFAULT_SALE_TITLE = "Venda aprovada! \u{1F525}";
+async function getNotifyStyle(ctx, orgId) {
+  try {
+    const r = await ctx.db.query(
+      "SELECT notify_title, notify_label FROM organizations WHERE id = $1",
+      [orgId]
+    );
+    return { title: r.rows[0]?.notify_title || null, label: r.rows[0]?.notify_label || null };
+  } catch (e) {
+    if (e.code === "42703") return { title: null, label: null };
+    throw e;
+  }
+}
+function saleTexts(style, amount2, pixelName, provider) {
+  const title = style.title ?? DEFAULT_SALE_TITLE;
+  return {
+    title,
+    body: `${amount2} \u2022 ${style.label ?? pixelName ?? provider}`,
+    privateBody: `${amount2} \u2022 ${style.label ?? provider}`
+  };
+}
+
 // src/notifications/routes.ts
 function deviceName(ua) {
   const os3 = /iPhone/.test(ua) ? "iPhone" : /iPad/.test(ua) ? "iPad" : /Android/.test(ua) ? "Android" : /Windows/.test(ua) ? "Windows" : /Mac OS X|Macintosh/.test(ua) ? "Mac" : /Linux/.test(ua) ? "Linux" : "Dispositivo";
@@ -92862,13 +92885,30 @@ function pushRoutes(app, ctx) {
   });
   app.post("/v1/push/test", async (req) => {
     const a = requireRole(req, "viewer");
+    const t = saleTexts(await getNotifyStyle(ctx, a.org.id), "R$ 197,00", "teste", "teste");
     return sendPushToUser(ctx, a.user.id, a.org.id, {
       kind: "test",
-      title: "Venda aprovada! \u{1F525} (teste)",
-      body: "R$ 197,00 \xB7 as notifica\xE7\xF5es deste dispositivo est\xE3o funcionando.",
+      title: `${t.title} (teste)`,
+      body: t.body,
       url: "/",
       tag: `test-${Date.now()}`
     });
+  });
+  app.get("/v1/push/style", async (req) => {
+    const a = auth(req);
+    return getNotifyStyle(ctx, a.org.id);
+  });
+  app.put("/v1/push/style", async (req) => {
+    const a = requireRole(req, "admin");
+    const body = parse5(external_exports.object({
+      title: external_exports.string().trim().max(60).nullable().optional(),
+      label: external_exports.string().trim().max(60).nullable().optional()
+    }), req.body);
+    await ctx.db.query(
+      "UPDATE organizations SET notify_title = $2, notify_label = $3, updated_at = now() WHERE id = $1",
+      [a.org.id, body.title || null, body.label || null]
+    );
+    return getNotifyStyle(ctx, a.org.id);
   });
 }
 
@@ -95667,14 +95707,17 @@ async function ingestWebhook(ctx, input2) {
     if (out.purchase) {
       const p = out.purchase;
       const paymentId = out.response.paymentId;
-      const sale = { kind: "sale", title: "Venda aprovada! \u{1F525}", url: paymentId ? `/vendas/${paymentId}` : "/vendas", tag: `sale-${normalized2.transactionId}` };
-      sendPushToOrg(
-        ctx,
-        integration.org_id,
-        { ...sale, body: `${p.amount} \u2022 ${p.pixelName ?? ADAPTERS[input2.provider].label}` },
-        { ...sale, body: `${p.amount} \u2022 ${ADAPTERS[input2.provider].label}` }
-        // modo privado: sem o nome do pixel
-      ).catch((e) => ctx.log.warn({ err: String(e) }, "push falhou"));
+      getNotifyStyle(ctx, integration.org_id).then((style) => {
+        const t = saleTexts(style, p.amount, p.pixelName, ADAPTERS[input2.provider].label);
+        const sale = { kind: "sale", title: t.title, url: paymentId ? `/vendas/${paymentId}` : "/vendas", tag: `sale-${normalized2.transactionId}` };
+        return sendPushToOrg(
+          ctx,
+          integration.org_id,
+          { ...sale, body: t.body },
+          { ...sale, body: t.privateBody }
+          // modo privado: sem o nome do pixel
+        );
+      }).catch((e) => ctx.log.warn({ err: String(e) }, "push falhou"));
     }
     return { httpStatus: 200, body: { success: true, correlationId, ...out.response } };
   } catch (e) {
