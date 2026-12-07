@@ -6,7 +6,7 @@ import { useEffect, useRef, useState } from 'react';
 import { PageHeader } from '../components/shell';
 import { useToast } from '../components/toast';
 import { Badge, Button, Callout, Card, ConfirmButton, Field, Input, Select, Switch, Tabs } from '../components/ui';
-import { del, get, patch, post } from '../lib/api';
+import { del, get, patch, post, put } from '../lib/api';
 import { dateTime, exponent, int, maskEmail, minorToNumber, money, pct, relative } from '../lib/format';
 import { ANDROID_APK_URL, canInstall, currentSubscription, endpointHash, isAndroid, isAndroidApp, isIOS, isStandalone, onInstallChange, permission, promptInstall, pushSupported, subscribe } from '../lib/push-client';
 import { customSound, loadSettings, onSoundChange, playSaleSound, PRESETS, removeCustomSound, saveSettings, setCustomSound, unlockAudio, type SoundPreset, type SoundSettings } from '../lib/sale-sound';
@@ -316,6 +316,7 @@ function Notifications() {
   return (
     <div className="space-y-6">
       <PushCard />
+      <NotifyStyleCard />
       <SaleSoundCard />
     </div>
   );
@@ -444,6 +445,55 @@ function PushCard() {
           <strong className="text-fg">Som:</strong> com o app fechado, o celular toca o som de notificação dele (Android e iPhone não permitem som personalizado em notificações de sites).
           Com o painel aberto, toca o som escolhido abaixo. No Android, em Configurações → Apps → Chrome (ou PayTracking) → Notificações, você pode escolher o som e deixar o aviso como “prioritário”.
         </p>
+      </div>
+    </Card>
+  );
+}
+
+interface NotifyStyle { title: string | null; label: string | null }
+
+/** Título e assinatura das notificações de venda (ex.: "@rhyan.alb" no lugar do nome do pixel). */
+function NotifyStyleCard() {
+  const s = useSession();
+  const toast = useToast();
+  const qc = useQueryClient();
+  const q = useQuery<NotifyStyle>({ queryKey: ['notify-style'], queryFn: () => get('/v1/push/style') });
+  const [v, setV] = useState({ title: '', label: '' });
+  useEffect(() => { if (q.data) setV({ title: q.data.title ?? '', label: q.data.label ?? '' }); }, [q.data]);
+  const canEdit = s.role === 'owner' || s.role === 'admin';
+  const save = useMutation({
+    mutationFn: () => put<NotifyStyle>('/v1/push/style', { title: v.title.trim() || null, label: v.label.trim() || null }),
+    onSuccess: (d) => { qc.setQueryData(['notify-style'], d); toast.ok('Notificações personalizadas', 'Use “Enviar teste” acima para ver no celular.'); },
+    onError: (e) => toast.err(e),
+  });
+  const title = v.title.trim() || 'Venda aprovada! 🔥';
+  const label = v.label.trim() || 'nome do pixel';
+  return (
+    <Card title="Texto das notificações" icon={<BellRing />}
+      description="Troque o título e o nome que aparecem no aviso de venda. Ex.: seu @ do Instagram no lugar do nome do pixel.">
+      <div className="space-y-4">
+        <div className="grid gap-4 sm:grid-cols-2">
+          <Field label="Título" htmlFor="nt" hint="Vazio = “Venda aprovada! 🔥”">
+            <Input id="nt" maxLength={60} disabled={!canEdit} placeholder="Venda aprovada! 🔥" value={v.title} onChange={(e) => setV({ ...v, title: e.target.value })} />
+          </Field>
+          <Field label="Nome no aviso" htmlFor="nl" hint="Vazio = nome do pixel">
+            <Input id="nl" maxLength={60} disabled={!canEdit} placeholder="@rhyan.alb" value={v.label} onChange={(e) => setV({ ...v, label: e.target.value })} />
+          </Field>
+        </div>
+        <div>
+          <p className="label">Prévia</p>
+          <div className="flex items-start gap-3 rounded-2xl border border-border bg-surface-2/40 p-3">
+            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-primary/15 text-primary" aria-hidden><BellRing className="h-4 w-4" /></span>
+            <div className="min-w-0">
+              <p className="truncate text-sm font-semibold">{title}</p>
+              <p className="truncate text-xs text-muted">R$ 197,00 • {label}</p>
+            </div>
+          </div>
+          {v.label.trim() && <p className="mt-2 text-xs text-muted">O nome escolhido aparece também no modo privado (olho), já que foi você que definiu.</p>}
+        </div>
+        {canEdit
+          ? <div className="flex justify-end"><Button variant="primary" loading={save.isPending} onClick={() => save.mutate()}>Salvar</Button></div>
+          : <p className="text-xs text-muted">Só o dono ou um administrador pode alterar.</p>}
       </div>
     </Card>
   );

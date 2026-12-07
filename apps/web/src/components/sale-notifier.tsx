@@ -1,4 +1,4 @@
-import { useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Volume2 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { get, qs } from '../lib/api';
@@ -48,6 +48,10 @@ export function useSaleNotifier(enabled = true) {
   const toast = useToast();
   const toastRef = useRef(toast);
   toastRef.current = toast;
+  // título/assinatura personalizados (Configurações → Notificações)
+  const style = useQuery<{ title: string | null; label: string | null }>({ queryKey: ['notify-style'], queryFn: () => get('/v1/push/style'), enabled, staleTime: 60_000 });
+  const styleRef = useRef(style.data);
+  styleRef.current = style.data;
 
   useEffect(() => {
     if (!enabled) return; // painel bloqueado (assinatura vencida): não consulta o feed de vendas
@@ -74,7 +78,8 @@ export function useSaleNotifier(enabled = true) {
         : Promise.resolve(false);
       for (const x of mine.slice(0, 3)) {
         const value = x.amount_minor && x.currency ? money(x.amount_minor, x.currency) : 'valor não informado';
-        toastRef.current.ok(`Venda aprovada! ${value}`, [mask('campanha', x.utm_campaign), PROVIDER_LABEL[x.provider] ?? x.provider, mask('pixel', x.pixel_name)].filter(Boolean).join(' · '));
+        const st = styleRef.current;
+        toastRef.current.ok(`${st?.title ?? 'Venda aprovada!'} ${value}`, [mask('campanha', x.utm_campaign), PROVIDER_LABEL[x.provider] ?? x.provider, st?.label ?? mask('pixel', x.pixel_name)].filter(Boolean).join(' · '));
       }
       if (mine.length > 3) toastRef.current.ok(`+${mine.length - 3} venda(s) aprovada(s)`);
       // título da aba pisca a venda por alguns segundos

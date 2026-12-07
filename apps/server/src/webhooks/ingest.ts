@@ -12,6 +12,7 @@ import type { Ctx } from '../context.js';
 import { enqueueCapi, raiseAlert } from '../capi/outbox.js';
 import { sha256Hex } from '../lib/crypto.js';
 import { sendPushToOrg } from '../notifications/push.js';
+import { getNotifyStyle, saleTexts } from '../notifications/style.js';
 import { emailLookupHash, findIdentity } from '../tracking/identity.js';
 
 /**
@@ -192,11 +193,14 @@ export async function ingestWebhook(ctx: Ctx, input: IngestInput): Promise<Inges
     if (out.purchase) {
       const p = out.purchase;
       const paymentId = (out.response as { paymentId?: string }).paymentId;
-      const sale = { kind: 'sale' as const, title: 'Venda aprovada! 🔥', url: paymentId ? `/vendas/${paymentId}` : '/vendas', tag: `sale-${normalized.transactionId}` };
-      sendPushToOrg(ctx, integration.org_id,
-        { ...sale, body: `${p.amount} • ${p.pixelName ?? ADAPTERS[input.provider].label}` },
-        { ...sale, body: `${p.amount} • ${ADAPTERS[input.provider].label}` }, // modo privado: sem o nome do pixel
-      ).catch((e) => ctx.log.warn({ err: String(e) }, 'push falhou'));
+      getNotifyStyle(ctx, integration.org_id).then((style) => {
+        const t = saleTexts(style, p.amount, p.pixelName, ADAPTERS[input.provider].label);
+        const sale = { kind: 'sale' as const, title: t.title, url: paymentId ? `/vendas/${paymentId}` : '/vendas', tag: `sale-${normalized.transactionId}` };
+        return sendPushToOrg(ctx, integration.org_id,
+          { ...sale, body: t.body },
+          { ...sale, body: t.privateBody }, // modo privado: sem o nome do pixel
+        );
+      }).catch((e) => ctx.log.warn({ err: String(e) }, 'push falhou'));
     }
     return { httpStatus: 200, body: { success: true, correlationId, ...out.response } };
   } catch (e) {

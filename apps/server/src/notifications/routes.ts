@@ -3,6 +3,7 @@ import { z } from 'zod';
 import type { Ctx } from '../context.js';
 import { auth, parse, requireRole } from '../lib/http.js';
 import { sendPushToUser } from './push.js';
+import { getNotifyStyle, saleTexts } from './style.js';
 import { getVapidKeys } from './vapid.js';
 
 /** "Android · Chrome", "iPhone · Safari (app)"… a partir do User-Agent (só para exibição). */
@@ -69,8 +70,26 @@ export function pushRoutes(app: FastifyInstance, ctx: Ctx) {
 
   app.post('/v1/push/test', async (req) => {
     const a = requireRole(req, 'viewer');
+    const t = saleTexts(await getNotifyStyle(ctx, a.org.id), 'R$ 197,00', 'teste', 'teste');
     return sendPushToUser(ctx, a.user.id, a.org.id, {
-      kind: 'test', title: 'Venda aprovada! 🔥 (teste)', body: 'R$ 197,00 · as notificações deste dispositivo estão funcionando.', url: '/', tag: `test-${Date.now()}`,
+      kind: 'test', title: `${t.title} (teste)`, body: t.body, url: '/', tag: `test-${Date.now()}`,
     });
+  });
+
+  /** Título e assinatura das notificações de venda (push e aviso no painel). */
+  app.get('/v1/push/style', async (req) => {
+    const a = auth(req);
+    return getNotifyStyle(ctx, a.org.id);
+  });
+
+  app.put('/v1/push/style', async (req) => {
+    const a = requireRole(req, 'admin');
+    const body = parse(z.object({
+      title: z.string().trim().max(60).nullable().optional(),
+      label: z.string().trim().max(60).nullable().optional(),
+    }), req.body);
+    await ctx.db.query('UPDATE organizations SET notify_title = $2, notify_label = $3, updated_at = now() WHERE id = $1',
+      [a.org.id, body.title || null, body.label || null]);
+    return getNotifyStyle(ctx, a.org.id);
   });
 }

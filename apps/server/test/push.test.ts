@@ -90,6 +90,28 @@ describe('Web Push (notificações no celular)', () => {
     expect(hidden.body.replace(/\s/g, ' ')).toContain('R$ 97,00');
   });
 
+  it('texto personalizado: título e assinatura (ex.: @ do Instagram) no lugar do nome do pixel', async () => {
+    const acc = await newAccount(env);
+    const px = await newPixel(acc.client, { name: 'Pixel Prime' });
+    const dev = fakeDevice('android');
+    await acc.client.post('/v1/push/subscriptions', dev.sub);
+    const ck = await newIntegration(acc.client, 'checkout', { defaultPixelId: px.id });
+    expect((await acc.client.get('/v1/push/style')).data).toEqual({ title: null, label: null });
+    const saved = await acc.client.put('/v1/push/style', { title: '💸 Caiu mais uma!', label: '@rhyan.alb' });
+    expect(saved.status).toBe(200);
+    expect(saved.data).toEqual({ title: '💸 Caiu mais uma!', label: '@rhyan.alb' });
+    pushService();
+    captured.length = 0;
+    await env.app.inject({ method: 'POST', url: '/v1/webhooks/checkout', payload: JSON.stringify({ event: 'paid', transaction_id: 'STYLE-1', value: '197,00' }), headers: { 'content-type': 'application/json', authorization: `Bearer ${ck.token}` } });
+    await waitFor(() => captured.length > 0);
+    const msg = dev.decrypt(captured.find((c) => c.url === dev.sub.endpoint)!.body);
+    expect(msg.title).toBe('💸 Caiu mais uma!');
+    expect(msg.body).toContain('@rhyan.alb');
+    expect(msg.body).not.toContain('Pixel Prime');
+    // limpar volta ao padrão
+    expect((await acc.client.put('/v1/push/style', { title: '', label: null })).data).toEqual({ title: null, label: null });
+  });
+
   it('inscrição expirada (410) é removida', async () => {
     const acc = await newAccount(env);
     const dev = fakeDevice('velho');
