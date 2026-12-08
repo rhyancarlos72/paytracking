@@ -96584,6 +96584,19 @@ var MetaClient = class {
     if (campaignIds.length) params.filtering = JSON.stringify([{ field: "campaign.id", operator: "IN", value: campaignIds }]);
     return this.getAll(`/${accountId}/adsets`, params);
   }
+  /** Anúncios da conta, opcionalmente só de algumas campanhas ou conjuntos. */
+  ads(accountId, since, until, campaignIds = [], adsetIds = []) {
+    const params = {
+      fields: `id,name,status,effective_status,campaign_id,campaign{name},adset_id,adset{name},insights.time_range(${JSON.stringify({ since, until })}){${INSIGHT_FIELDS}}`,
+      limit: "500"
+    };
+    const filter = [
+      ...campaignIds.length ? [{ field: "campaign.id", operator: "IN", value: campaignIds }] : [],
+      ...adsetIds.length ? [{ field: "adset.id", operator: "IN", value: adsetIds }] : []
+    ];
+    if (filter.length) params.filtering = JSON.stringify(filter);
+    return this.getAll(`/${accountId}/ads`, params);
+  }
   updateStatus(id, status) {
     return this.request("POST", `/${id}`, { status });
   }
@@ -96595,6 +96608,7 @@ var MetaClient = class {
    * Itens excluídos/arquivados não são copiados. Pode ser repetido quantas vezes quiser.
    */
   async duplicate(id, type) {
+    if (type === "ad") return this.duplicateAd(id);
     const top = await this.request("POST", `/${id}/copies`, { status_option: "ACTIVE", deep_copy: "false" });
     const newId = String(top?.copied_campaign_id ?? top?.copied_adset_id ?? top?.id ?? "");
     if (!newId) throw new MetaApiError("A Meta n\xE3o devolveu o ID da c\xF3pia.", null, 0);
@@ -96637,8 +96651,33 @@ var MetaClient = class {
     }
     return out;
   }
+  /**
+   * Anúncio duplicado no MESMO conjunto, já ativo. Usa o mesmo criativo/post (curtidas e comentários
+   * continuam juntos). Se a Meta recusar a cópia direta (campos de criativo descontinuados), cria o
+   * anúncio reaproveitando o criativo.
+   */
+  async duplicateAd(id) {
+    const out = { newId: "", adsets: 0, ads: 0, failed: 0, firstError: null };
+    try {
+      const r = await this.request("POST", `/${id}/copies`, { status_option: "ACTIVE" });
+      out.newId = String(r?.copied_ad_id ?? r?.id ?? "");
+    } catch (e) {
+      const src = await this.request("GET", `/${id}`, { fields: "adset_id" });
+      const adset = String(src?.adset_id ?? "");
+      if (!adset) throw e;
+      try {
+        const r = await this.adFromSameCreative(id, adset, "ACTIVE");
+        out.newId = String(r?.id ?? "");
+      } catch (e2) {
+        throw e2 instanceof MetaApiError && e2.httpStatus > 0 ? e2 : e;
+      }
+    }
+    if (!out.newId) throw new MetaApiError("A Meta n\xE3o devolveu o ID da c\xF3pia.", null, 0);
+    out.ads = 1;
+    return out;
+  }
   /** Anúncio novo no conjunto `toAdset` usando o criativo já existente do anúncio `adId` (mesmo nome + " - Cópia", mesmo status). */
-  async adFromSameCreative(adId, toAdset) {
+  async adFromSameCreative(adId, toAdset, forceStatus) {
     const src = await this.request("GET", `/${adId}`, { fields: "name,status,account_id,creative{id},tracking_specs" });
     const creativeId = src?.creative?.id;
     const account = String(src?.account_id ?? "").replace(/\D+/g, "");
@@ -96647,7 +96686,7 @@ var MetaClient = class {
       name: `${String(src.name ?? "An\xFAncio").slice(0, 380)} - C\xF3pia`,
       adset_id: toAdset,
       creative: JSON.stringify({ creative_id: String(creativeId) }),
-      status: String(src.status ?? "").toUpperCase() === "ACTIVE" ? "ACTIVE" : "PAUSED"
+      status: forceStatus ?? (String(src.status ?? "").toUpperCase() === "ACTIVE" ? "ACTIVE" : "PAUSED")
     };
     if (Array.isArray(src.tracking_specs) && src.tracking_specs.length) params.tracking_specs = JSON.stringify(src.tracking_specs);
     return this.request("POST", `/act_${account}/ads`, params);
@@ -96900,12 +96939,12 @@ async function accountDaily(ctx, orgId, since, until) {
     return handleMetaError(ctx, orgId, e);
   }
 }
-async function entities(ctx, orgId, level, since, until, campaignIds = []) {
+async function entities(ctx, orgId, level, since, until, campaignIds = [], adsetIds = []) {
   const conn = await getConnection(ctx, orgId);
   if (!conn || !conn.accountId || conn.status !== "active") return null;
   try {
-    const key = `${level}:${conn.accountId}:${since}:${until}:${campaignIds.join(",")}`;
-    const raw = await cached3(ctx, orgId, key, Math.min(ttlFor(until), 120), () => level === "campaign" ? conn.client.campaigns(conn.accountId, since, until) : conn.client.adsets(conn.accountId, since, until, campaignIds));
+    const key = `${level}:${conn.accountId}:${since}:${until}:${campaignIds.join(",")}${adsetIds.length ? `:${adsetIds.join(",")}` : ""}`;
+    const raw = await cached3(ctx, orgId, key, Math.min(ttlFor(until), 120), () => level === "campaign" ? conn.client.campaigns(conn.accountId, since, until) : level === "adset" ? conn.client.adsets(conn.accountId, since, until, campaignIds) : conn.client.ads(conn.accountId, since, until, campaignIds, adsetIds));
     const currency = conn.accountCurrency ?? "BRL";
     const rows = raw.map((c) => ({
       ...metricsFromInsight(c.insights?.data?.[0]),
@@ -96917,6 +96956,8 @@ async function entities(ctx, orgId, level, since, until, campaignIds = []) {
       objective: c.objective,
       campaignId: c.campaign_id,
       campaignName: c.campaign?.name,
+      adsetId: c.adset_id != null ? String(c.adset_id) : void 0,
+      adsetName: c.adset?.name,
       dailyBudgetMinor: c.daily_budget != null ? String(c.daily_budget) : null,
       lifetimeBudgetMinor: c.lifetime_budget != null ? String(c.lifetime_budget) : null
     }));
@@ -97039,12 +97080,13 @@ function metaRoutes(app, ctx) {
   app.get("/v1/meta/campaigns", async (req) => {
     const a = requireRole(req, "viewer");
     const q = parse5(periodQuery.extend({
-      level: external_exports.enum(["campaign", "adset"]).default("campaign"),
-      campaignIds: external_exports.string().optional()
+      level: external_exports.enum(["campaign", "adset", "ad"]).default("campaign"),
+      campaignIds: external_exports.string().optional(),
+      adsetIds: external_exports.string().optional()
     }), req.query);
     const w = reportWindow(q.preset, a.org.timezone, { since: q.since, until: q.until });
-    const campaignIds = (q.campaignIds ?? "").split(",").map((s) => s.replace(/\D+/g, "")).filter(Boolean);
-    return campaignReport(ctx, a.org, q.level, w, campaignIds);
+    const ids = (v) => (v ?? "").split(",").map((s) => s.replace(/\D+/g, "")).filter(Boolean);
+    return campaignReport(ctx, a.org, q.level, w, ids(q.campaignIds), q.level === "ad" ? ids(q.adsetIds) : []);
   });
   const entityParams = external_exports.object({ id: external_exports.string().regex(/^\d{5,30}$/) });
   async function client(orgId) {
@@ -97069,7 +97111,7 @@ function metaRoutes(app, ctx) {
   app.post("/v1/meta/entities/:id/duplicate", async (req) => {
     const a = requireRole(req, "admin");
     const { id } = parse5(entityParams, req.params);
-    const { type } = parse5(external_exports.object({ type: external_exports.enum(["campaign", "adset"]) }), req.body);
+    const { type } = parse5(external_exports.object({ type: external_exports.enum(["campaign", "adset", "ad"]) }), req.body);
     const conn = await client(a.org.id);
     let res;
     try {
@@ -97101,11 +97143,11 @@ function metaRoutes(app, ctx) {
     return { ok: true, amountMinor: minor.toString(), currency: cur, exponent: currencyExponent(cur) };
   });
 }
-async function campaignReport(ctx, org, level, w, campaignIds = []) {
+async function campaignReport(ctx, org, level, w, campaignIds = [], adsetIds = []) {
   const q = { level };
   let data;
   try {
-    data = await entities(ctx, org.id, q.level, w.since, w.until, campaignIds);
+    data = await entities(ctx, org.id, q.level, w.since, w.until, campaignIds, adsetIds);
   } catch (e) {
     metaError(e);
   }
@@ -97137,7 +97179,7 @@ async function campaignReport(ctx, org, level, w, campaignIds = []) {
   const unattributed = { sales: 0, revenueMinor: 0n, noUtm: 0, unknownCampaign: 0, pending: 0, pendingRevenueMinor: 0n };
   const rows = data.rows.map((r) => ({ id: r.id, name: r.name, rank: rankOf(r) }));
   for (const p of pays.rows) {
-    const values = (q.level === "adset" ? [p.utm_medium, p.utm_content, p.utm_campaign, p.utm_term, p.utm_id] : [p.utm_campaign, p.utm_id, p.utm_medium, p.utm_content, p.utm_term]).filter(Boolean);
+    const values = (q.level === "ad" ? [p.utm_content, p.utm_term, p.utm_id] : q.level === "adset" ? [p.utm_medium, p.utm_content, p.utm_campaign, p.utm_term, p.utm_id] : [p.utm_campaign, p.utm_id, p.utm_medium, p.utm_content, p.utm_term]).filter(Boolean);
     if (q.level === "campaign") {
       const parts = [p.utm_medium, p.utm_content, p.utm_term].filter(Boolean).flatMap((v) => [String(v).trim(), ...String(v).split("|").map((x) => x.trim())]).filter(Boolean);
       const parent = parts.map((v) => adsetMap.get(`id:${v}`)).find(Boolean) ?? parts.map((v) => adsetMap.get(`name:${v.toLowerCase()}`)).find(Boolean);
@@ -97188,6 +97230,8 @@ async function campaignReport(ctx, org, level, w, campaignIds = []) {
       objective: r.objective,
       campaignId: r.campaignId,
       campaignName: r.campaignName,
+      adsetId: r.adsetId,
+      adsetName: r.adsetName,
       budget: r.dailyBudgetMinor != null ? { type: "daily", amountMinor: r.dailyBudgetMinor, currency: data.currency } : r.lifetimeBudgetMinor != null ? { type: "lifetime", amountMinor: r.lifetimeBudgetMinor, currency: data.currency } : null,
       spendMinor: conv(r.spend).amountMinor,
       cpcMinor: conv(r.cpc).amountMinor,

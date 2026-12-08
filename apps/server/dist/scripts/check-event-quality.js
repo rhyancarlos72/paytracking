@@ -37995,6 +37995,19 @@ var MetaClient = class {
     if (campaignIds.length) params.filtering = JSON.stringify([{ field: "campaign.id", operator: "IN", value: campaignIds }]);
     return this.getAll(`/${accountId}/adsets`, params);
   }
+  /** Anúncios da conta, opcionalmente só de algumas campanhas ou conjuntos. */
+  ads(accountId, since, until, campaignIds = [], adsetIds = []) {
+    const params = {
+      fields: `id,name,status,effective_status,campaign_id,campaign{name},adset_id,adset{name},insights.time_range(${JSON.stringify({ since, until })}){${INSIGHT_FIELDS}}`,
+      limit: "500"
+    };
+    const filter2 = [
+      ...campaignIds.length ? [{ field: "campaign.id", operator: "IN", value: campaignIds }] : [],
+      ...adsetIds.length ? [{ field: "adset.id", operator: "IN", value: adsetIds }] : []
+    ];
+    if (filter2.length) params.filtering = JSON.stringify(filter2);
+    return this.getAll(`/${accountId}/ads`, params);
+  }
   updateStatus(id, status) {
     return this.request("POST", `/${id}`, { status });
   }
@@ -38006,6 +38019,7 @@ var MetaClient = class {
    * Itens excluídos/arquivados não são copiados. Pode ser repetido quantas vezes quiser.
    */
   async duplicate(id, type) {
+    if (type === "ad") return this.duplicateAd(id);
     const top = await this.request("POST", `/${id}/copies`, { status_option: "ACTIVE", deep_copy: "false" });
     const newId = String(top?.copied_campaign_id ?? top?.copied_adset_id ?? top?.id ?? "");
     if (!newId) throw new MetaApiError("A Meta n\xE3o devolveu o ID da c\xF3pia.", null, 0);
@@ -38048,8 +38062,33 @@ var MetaClient = class {
     }
     return out2;
   }
+  /**
+   * Anúncio duplicado no MESMO conjunto, já ativo. Usa o mesmo criativo/post (curtidas e comentários
+   * continuam juntos). Se a Meta recusar a cópia direta (campos de criativo descontinuados), cria o
+   * anúncio reaproveitando o criativo.
+   */
+  async duplicateAd(id) {
+    const out2 = { newId: "", adsets: 0, ads: 0, failed: 0, firstError: null };
+    try {
+      const r = await this.request("POST", `/${id}/copies`, { status_option: "ACTIVE" });
+      out2.newId = String(r?.copied_ad_id ?? r?.id ?? "");
+    } catch (e) {
+      const src = await this.request("GET", `/${id}`, { fields: "adset_id" });
+      const adset = String(src?.adset_id ?? "");
+      if (!adset) throw e;
+      try {
+        const r = await this.adFromSameCreative(id, adset, "ACTIVE");
+        out2.newId = String(r?.id ?? "");
+      } catch (e2) {
+        throw e2 instanceof MetaApiError && e2.httpStatus > 0 ? e2 : e;
+      }
+    }
+    if (!out2.newId) throw new MetaApiError("A Meta n\xE3o devolveu o ID da c\xF3pia.", null, 0);
+    out2.ads = 1;
+    return out2;
+  }
   /** Anúncio novo no conjunto `toAdset` usando o criativo já existente do anúncio `adId` (mesmo nome + " - Cópia", mesmo status). */
-  async adFromSameCreative(adId, toAdset) {
+  async adFromSameCreative(adId, toAdset, forceStatus) {
     const src = await this.request("GET", `/${adId}`, { fields: "name,status,account_id,creative{id},tracking_specs" });
     const creativeId = src?.creative?.id;
     const account = String(src?.account_id ?? "").replace(/\D+/g, "");
@@ -38058,7 +38097,7 @@ var MetaClient = class {
       name: `${String(src.name ?? "An\xFAncio").slice(0, 380)} - C\xF3pia`,
       adset_id: toAdset,
       creative: JSON.stringify({ creative_id: String(creativeId) }),
-      status: String(src.status ?? "").toUpperCase() === "ACTIVE" ? "ACTIVE" : "PAUSED"
+      status: forceStatus ?? (String(src.status ?? "").toUpperCase() === "ACTIVE" ? "ACTIVE" : "PAUSED")
     };
     if (Array.isArray(src.tracking_specs) && src.tracking_specs.length) params.tracking_specs = JSON.stringify(src.tracking_specs);
     return this.request("POST", `/act_${account}/ads`, params);
