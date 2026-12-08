@@ -13,7 +13,7 @@ import { alias, Name, useNamesHidden } from '../lib/privacy';
 import { useSession } from '../lib/session';
 
 interface Row {
-  id: string; name: string; status: string; effectiveStatus: string; campaignId?: string; campaignName?: string;
+  id: string; name: string; status: string; effectiveStatus: string; campaignId?: string; campaignName?: string; adsetId?: string; adsetName?: string;
   budget: { type: 'daily' | 'lifetime'; amountMinor: string; currency: string } | null;
   spendMinor: string; cpcMinor: string; impressions: number; clicks: number; linkClicks: number; uniqueLinkClicks?: number; landingPageViews: number; ctr: number;
   meta: { purchases: number; revenueMinor: string }; tracked: { sales: number; revenueMinor: string; unconverted: number; pending?: number; pendingRevenueMinor?: string };
@@ -48,20 +48,24 @@ export default function CampaignsPage() {
   const period = usePeriod('today');
   const [sp, setSp] = useSearchParams();
   const hideNames = useNamesHidden();
-  const level = (sp.get('nivel') as 'campaign' | 'adset') || 'campaign';
+  const level = (sp.get('nivel') as 'campaign' | 'adset' | 'ad') || 'campaign';
   const campaignIds = sp.get('campanhas') ?? '';
+  const adsetIds = level === 'ad' ? sp.get('conjuntos') ?? '' : '';
   const [source, setSource] = useState<Source>('tracked');
   const [sort, setSort] = useState<{ key: SortKey; dir: 1 | -1 }>({ key: 'spend', dir: -1 });
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [search, setSearch] = useState('');
   const [status, setStatus] = useState<'all' | 'active' | 'paused'>('all');
   const [onlySales, setOnlySales] = useState(false);
-  const kind = level === 'campaign' ? 'campanha' : 'conjunto';
+  const kind = level === 'campaign' ? 'campanha' : level === 'adset' ? 'conjunto' : 'anuncio';
+  /** "campanha"/"conjunto"/"anúncio" no singular ou plural, para os textos */
+  const noun = (n: number) => (kind === 'campanha' ? (n === 1 ? 'campanha' : 'campanhas') : kind === 'conjunto' ? (n === 1 ? 'conjunto' : 'conjuntos') : (n === 1 ? 'anúncio' : 'anúncios'));
+  const fem = kind === 'campanha';
 
-  const key = ['campaigns', period.query, level, campaignIds];
+  const key = ['campaigns', period.query, level, campaignIds, adsetIds];
   const q = useQuery<Resp>({
     queryKey: key,
-    queryFn: ({ signal }) => get(`/v1/meta/campaigns${qs({ ...period.query, level, campaignIds })}`, signal),
+    queryFn: ({ signal }) => get(`/v1/meta/campaigns${qs({ ...period.query, level, campaignIds, adsetIds: adsetIds || undefined })}`, signal),
     refetchInterval: 180_000, // os dados da Meta mudam pouco minuto a minuto; menos pedidos ao servidor
   });
 
@@ -117,11 +121,11 @@ export default function CampaignsPage() {
     void qc.invalidateQueries({ queryKey: ['campaigns'] });
     if (ok) {
       const parts = [adsets ? `${adsets} conjunto(s)` : '', ads ? `${ads} anúncio(s)` : ''].filter(Boolean).join(' e ');
-      toast.ok(`${ok} ${ok === 1 ? kind : kind === 'campanha' ? 'campanhas' : 'conjuntos'} duplicad${kind === 'campanha' ? 'a' : 'o'}${ok === 1 ? '' : 's'} e já ativ${kind === 'campanha' ? 'a' : 'o'}${ok === 1 ? '' : 's'}`,
-        `${parts ? `Com ${parts}. ` : ''}As cópias aparecem aqui em instantes.`);
+      toast.ok(`${ok} ${noun(ok)} duplicad${fem ? 'a' : 'o'}${ok === 1 ? '' : 's'} e já ativ${fem ? 'a' : 'o'}${ok === 1 ? '' : 's'}`,
+        level === 'ad' ? 'Mesmo post (curtidas e comentários juntos). As cópias aparecem aqui em instantes.' : `${parts ? `Com ${parts}. ` : ''}As cópias aparecem aqui em instantes.`);
     }
     if (partial) toast.err(new Error('A Meta recusou parte dos itens.'), `${partial} item(ns) não foram copiados`);
-    if (errors.length) toast.err(new Error(errors.slice(0, 3).join(' · ')), `${errors.length} não ${errors.length === 1 ? 'foi duplicada' : 'foram duplicadas'}`);
+    if (errors.length) toast.err(new Error(errors.slice(0, 3).join(' · ')), `${errors.length} não ${errors.length === 1 ? `foi duplicad${fem ? 'a' : 'o'}` : `foram duplicad${fem ? 'a' : 'o'}s`}`);
   };
   const toggle = (id: string, on: boolean) => setSelected((p) => { const n = new Set(p); on ? n.add(id) : n.delete(id); return n; });
 
@@ -135,7 +139,7 @@ export default function CampaignsPage() {
 
   const rows = useMemo(() => {
     const term = search.trim().toLowerCase();
-    const list = all.filter((x) => (status === 'all' || (status === 'active') === x.active) && (!onlySales || x.sales > 0) && (!term || x.r.name.toLowerCase().includes(term) || (x.r.campaignName ?? '').toLowerCase().includes(term)));
+    const list = all.filter((x) => (status === 'all' || (status === 'active') === x.active) && (!onlySales || x.sales > 0) && (!term || x.r.name.toLowerCase().includes(term) || (x.r.campaignName ?? '').toLowerCase().includes(term) || (x.r.adsetName ?? '').toLowerCase().includes(term)));
     const val = (x: (typeof list)[number]) => ({ name: x.r.name.toLowerCase(), spend: x.spend, sales: x.sales, pending: x.pending, revenue: x.revenue, roas: x.roas ?? -1, cpa: x.cpa ?? Infinity, ctr: x.r.ctr, cpc: x.cpc ?? Infinity, uclicks: x.r.uniqueLinkClicks ?? 0 })[sort.key];
     return [...list].sort((a, b) => (val(a) > val(b) ? 1 : val(a) < val(b) ? -1 : 0) * sort.dir);
   }, [all, sort, search, status, onlySales]);
@@ -160,7 +164,16 @@ export default function CampaignsPage() {
       </button>
     </th>
   );
-  const drill = (id: string) => { const n = new URLSearchParams(sp); n.set('nivel', 'adset'); n.set('campanhas', id); setSp(n); };
+  // clicar no nome desce um nível: campanha → conjuntos dela; conjunto → anúncios dele
+  const drill = (id: string) => {
+    const n = new URLSearchParams(sp);
+    if (level === 'campaign') { n.set('nivel', 'adset'); n.set('campanhas', id); } else { n.set('nivel', 'ad'); n.set('conjuntos', id); }
+    setSp(n); setSelected(new Set());
+  };
+  const canDrill = level !== 'ad';
+  const parentLine = (r: Row) => (level === 'ad' && r.adsetName
+    ? <>· <Name kind="conjunto" value={r.adsetName} /></>
+    : r.campaignName ? <>· <Name kind="campanha" value={r.campaignName} /></> : null);
   const busyId = act.isPending ? act.variables?.id : undefined;
   const actions = (r: Row, active: boolean) => {
     const label = hideNames ? alias(kind, r.name) : r.name;
@@ -181,7 +194,7 @@ export default function CampaignsPage() {
       </div>
     );
   };
-  const budget = (r: Row) => r.budget
+  const budget = (r: Row) => level === 'ad' ? <span className="text-muted" title="Anúncios usam o orçamento do conjunto ou da campanha">—</span> : r.budget
     ? <InlineBudget key={`${r.id}:${r.budget.amountMinor}`} budget={r.budget} editable={s.can('admin')} label={hideNames ? alias(kind, r.name) : r.name}
         onSave={(amount) => act.mutateAsync({ id: r.id, path: 'budget', body: { type: r.budget!.type, amount } })} />
     : <span className="text-muted">—</span>;
@@ -219,7 +232,7 @@ export default function CampaignsPage() {
               <div className="pointer-events-none absolute -right-20 -top-28 h-72 w-72 rounded-full bg-primary/15 blur-3xl" aria-hidden />
               <div className="relative grid grid-cols-2 divide-border md:grid-cols-3 xl:grid-cols-6 xl:divide-x">
                 {[
-                  { l: 'Investimento', v: money(tot.spend, cur), icon: <Wallet />, sub: `${int(counts.active)} ativa(s) · ${int(counts.paused)} pausada(s)` },
+                  { l: 'Investimento', v: money(tot.spend, cur), icon: <Wallet />, sub: `${int(counts.active)} ${fem ? 'ativa(s)' : 'ativo(s)'} · ${int(counts.paused)} ${fem ? 'pausada(s)' : 'pausado(s)'}` },
                   { l: 'Receita', v: money(tot.revenue, cur), icon: <CircleDollarSign />, sub: source === 'tracked' ? 'vendas rastreadas' : 'atribuída pela Meta' },
                   { l: 'Resultado', v: money(profit, cur), icon: profit >= 0 ? <TrendingUp /> : <TrendingDown />, tone: tot.spend > 0 ? (profit >= 0 ? 'text-ok' : 'text-err') : undefined, sub: 'receita − investimento' },
                   { l: 'ROAS', v: ratio(totRoas), icon: <Target />, tone: totRoas === null ? undefined : totRoas >= 1 ? 'text-ok' : 'text-err', sub: roasTier(totRoas).label },
@@ -262,10 +275,10 @@ export default function CampaignsPage() {
             {/* Barra de ferramentas */}
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="flex flex-wrap items-center gap-2">
-                <Segmented label="Nível" value={level} onChange={(v) => { const n = new URLSearchParams(sp); n.set('nivel', v); if (v === 'campaign') n.delete('campanhas'); setSp(n, { replace: true }); setSelected(new Set()); }}
-                  options={[{ value: 'campaign', label: 'Campanhas' }, { value: 'adset', label: 'Conjuntos' }]} />
+                <Segmented label="Nível" value={level} onChange={(v) => { const n = new URLSearchParams(sp); n.set('nivel', v); if (v === 'campaign') n.delete('campanhas'); if (v !== 'ad') n.delete('conjuntos'); setSp(n, { replace: true }); setSelected(new Set()); }}
+                  options={[{ value: 'campaign', label: 'Campanhas' }, { value: 'adset', label: 'Conjuntos' }, { value: 'ad', label: 'Anúncios' }]} />
                 <Segmented label="Status" value={status} onChange={setStatus}
-                  options={[{ value: 'all', label: `Todas (${all.length})` }, { value: 'active', label: `Ativas (${counts.active})` }, { value: 'paused', label: `Pausadas (${counts.paused})` }]} />
+                  options={[{ value: 'all', label: `${fem ? 'Todas' : 'Todos'} (${all.length})` }, { value: 'active', label: `${fem ? 'Ativas' : 'Ativos'} (${counts.active})` }, { value: 'paused', label: `${fem ? 'Pausadas' : 'Pausados'} (${counts.paused})` }]} />
                 <button type="button" onClick={() => setOnlySales((v) => !v)} aria-pressed={onlySales}
                   className={clsx('inline-flex h-10 items-center gap-1.5 rounded-xl border px-3 text-[13px] font-medium transition',
                     onlySales ? 'border-primary/40 bg-primary/10 text-primary' : 'border-border bg-surface-2 text-muted hover:text-fg')}>
@@ -299,17 +312,25 @@ export default function CampaignsPage() {
                 </div>
                 {campaignIds && (
                   <button className="inline-flex items-center gap-1.5 rounded-full bg-primary/10 px-3 py-1 text-xs font-semibold text-primary ring-1 ring-inset ring-primary/25 hover:bg-primary/15"
-                    onClick={() => { const n = new URLSearchParams(sp); n.delete('campanhas'); n.set('nivel', 'campaign'); setSp(n); }}>
-                    Filtrado por {campaignIds.split(',').length} campanha(s) <X className="h-3.5 w-3.5" aria-label="Limpar filtro" />
+                    onClick={() => { const n = new URLSearchParams(sp); n.delete('campanhas'); if (level !== 'ad') n.set('nivel', 'campaign'); setSp(n); }}>
+                    Filtrado por {campaignIds.split(',').length} campanha(s) <X className="h-3.5 w-3.5" aria-label="Limpar filtro de campanhas" />
+                  </button>
+                )}
+                {adsetIds && (
+                  <button className="inline-flex items-center gap-1.5 rounded-full bg-primary/10 px-3 py-1 text-xs font-semibold text-primary ring-1 ring-inset ring-primary/25 hover:bg-primary/15"
+                    onClick={() => { const n = new URLSearchParams(sp); n.delete('conjuntos'); setSp(n); }}>
+                    Filtrado por {adsetIds.split(',').length} conjunto(s) <X className="h-3.5 w-3.5" aria-label="Limpar filtro de conjuntos" />
                   </button>
                 )}
                 {(selected.size > 0 || bulk) && (
                   <div className="flex w-full flex-wrap items-center gap-2 rounded-xl border border-primary/30 bg-primary/5 px-3 py-2 md:w-auto">
-                    <span className="text-[13px] font-semibold">{bulk ? `Duplicando ${bulk.done + 1 > bulk.total ? bulk.total : bulk.done + 1} de ${bulk.total}…` : `${int(selected.size)} selecionad${kind === 'campanha' ? 'a' : 'o'}(s)`}</span>
+                    <span className="text-[13px] font-semibold">{bulk ? `Duplicando ${bulk.done + 1 > bulk.total ? bulk.total : bulk.done + 1} de ${bulk.total}…` : `${int(selected.size)} selecionad${fem ? 'a' : 'o'}(s)`}</span>
                     {s.can('admin') && (
                       <ConfirmButton size="sm" variant="primary" icon={<Copy className="h-4 w-4" />} loading={!!bulk} disabled={!!bulk}
-                        title={`Duplicar ${selected.size} ${selected.size === 1 ? kind : kind === 'campanha' ? 'campanhas' : 'conjuntos'}?`}
-                        description={`Cada ${kind} ganha uma cópia com os mesmos ${level === 'campaign' ? 'conjuntos e anúncios' : 'anúncios'}. As cópias já nascem ativas e começam a gastar.`}
+                        title={`Duplicar ${selected.size} ${noun(selected.size)}?`}
+                        description={level === 'ad'
+                          ? 'Cada anúncio ganha uma cópia no mesmo conjunto, com o mesmo post (curtidas e comentários juntos). As cópias já nascem ativas.'
+                          : `Cada ${noun(1)} ganha uma cópia com os mesmos ${level === 'campaign' ? 'conjuntos e anúncios' : 'anúncios'}. As cópias já nascem ativas e começam a gastar.`}
                         confirmLabel="Duplicar" onConfirm={() => { void duplicateSelected(); }}>
                         Duplicar {selected.size > 1 ? `as ${selected.size}` : ''}
                       </ConfirmButton>
@@ -319,6 +340,11 @@ export default function CampaignsPage() {
                         Ver conjuntos
                       </Button>
                     )}
+                    {level !== 'ad' && !bulk && (
+                      <Button size="sm" onClick={() => { const n = new URLSearchParams(sp); n.set('nivel', 'ad'); n.set(level === 'campaign' ? 'campanhas' : 'conjuntos', [...selected].join(',')); setSp(n); setSelected(new Set()); }}>
+                        Ver anúncios
+                      </Button>
+                    )}
                     {!bulk && <button type="button" onClick={() => setSelected(new Set())} className="inline-flex h-8 items-center gap-1 rounded-lg px-2 text-xs text-muted hover:bg-surface-2 hover:text-fg"><X className="h-3.5 w-3.5" aria-hidden />Limpar</button>}
                   </div>
                 )}
@@ -326,7 +352,7 @@ export default function CampaignsPage() {
               <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
                 <div className="relative min-w-0 flex-1 sm:w-56 sm:flex-none">
                   <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-subtle" aria-hidden />
-                  <Input aria-label={`Buscar ${kind}`} placeholder={`Buscar ${kind}…`} className="pl-9" value={search} onChange={(e) => setSearch(e.target.value)} />
+                  <Input aria-label={`Buscar ${noun(1)}`} placeholder={`Buscar ${noun(1)}…`} className="pl-9" value={search} onChange={(e) => setSearch(e.target.value)} />
                 </div>
                 <Segmented label="Fonte de vendas" value={source} onChange={setSource} options={[{ value: 'tracked', label: 'Rastreadas' }, { value: 'meta', label: 'Meta' }]} />
                 <span className="cursor-help text-subtle transition hover:text-muted" tabIndex={0}
@@ -339,7 +365,7 @@ export default function CampaignsPage() {
             {/* Lista */}
             <div className="card overflow-hidden">
               {!q.data ? <div className="space-y-2 p-4">{Array.from({ length: 6 }, (_, i) => <Skeleton key={i} className="h-12 w-full" />)}</div>
-                : rows.length === 0 ? <EmptyState icon={<Megaphone />} title={all.length ? 'Nada encontrado' : 'Nenhum resultado no período'} description={all.length ? 'Ajuste a busca ou o filtro de status.' : 'Não há campanhas com dados para o período selecionado.'} />
+                : rows.length === 0 ? <EmptyState icon={<Megaphone />} title={all.length ? 'Nada encontrado' : 'Nenhum resultado no período'} description={all.length ? 'Ajuste a busca ou o filtro de status.' : `Não há ${noun(2)} com dados para o período selecionado.`} />
                 : (
                   <>
                     {/* celular: cartões */}
@@ -352,10 +378,10 @@ export default function CampaignsPage() {
                                 <input type="checkbox" aria-label={`Selecionar ${hideNames ? alias(kind, r.name) : r.name}`} className="h-5 w-5 shrink-0 accent-[rgb(var(--primary))]" checked={selected.has(r.id)} disabled={!!bulk}
                                   onChange={(e) => toggle(r.id, e.target.checked)} />
                                 {actions(r, active)}
-                                {level === 'campaign' ? <button className="min-w-0 truncate text-left hover:text-primary" onClick={() => drill(r.id)}><Name kind={kind} value={r.name} /></button> : <Name kind={kind} value={r.name} className="min-w-0 truncate" />}
+                                {canDrill ? <button className="min-w-0 truncate text-left hover:text-primary" onClick={() => drill(r.id)}><Name kind={kind} value={r.name} /></button> : <Name kind={kind} value={r.name} className="min-w-0 truncate" />}
                               </p>
                               <p className="ml-[104px] truncate text-xs text-muted">
-                                <span className={active ? 'text-ok' : ''}>{active ? 'Ativa' : 'Pausada'}</span>{r.campaignName && <> · <Name kind="campanha" value={r.campaignName} /></>}
+                                <span className={active ? 'text-ok' : ''}>{active ? (fem ? 'Ativa' : 'Ativo') : (fem ? 'Pausada' : 'Pausado')}</span> {parentLine(r)}
                               </p>
                             </div>
                             <RoasPill roas={roas} />
@@ -378,12 +404,12 @@ export default function CampaignsPage() {
                       <table className="table-base min-w-[1120px] [&_td]:px-3 [&_th]:px-3 [&_th]:whitespace-nowrap">
                         <thead><tr>
                           <th className="w-10">
-                            <input type="checkbox" aria-label={`Selecionar tod${kind === 'campanha' ? 'as' : 'os'} da lista`} className="h-4 w-4 accent-[rgb(var(--primary))]" disabled={!!bulk}
+                            <input type="checkbox" aria-label={`Selecionar tod${fem ? 'as' : 'os'} da lista`} className="h-4 w-4 accent-[rgb(var(--primary))]" disabled={!!bulk}
                               checked={rows.length > 0 && rows.every((x) => selected.has(x.r.id))}
                               ref={(el) => { if (el) el.indeterminate = rows.some((x) => selected.has(x.r.id)) && !rows.every((x) => selected.has(x.r.id)); }}
                               onChange={(e) => setSelected(e.target.checked ? new Set(rows.map((x) => x.r.id)) : new Set())} />
                           </th>
-                          {header('name', level === 'campaign' ? 'Campanha' : 'Conjunto', false)}
+                          {header('name', level === 'campaign' ? 'Campanha' : level === 'adset' ? 'Conjunto' : 'Anúncio', false)}
                           <th>Orçamento</th>
                           {header('spend', 'Gasto')}{header('cpa', 'CPA')}{header('sales', 'Vendas')}{header('pending', 'Pendentes')}{header('revenue', 'Receita')}{header('roas', 'ROAS')}
                           {header('ctr', 'CTR')}{header('cpc', 'CPC')}{header('uclicks', 'Únicos')}<th className="text-right">Connect</th>
@@ -399,13 +425,13 @@ export default function CampaignsPage() {
                                   {actions(r, active)}
                                   <div className="min-w-0">
                                     <div className="flex items-center gap-2">
-                                      {level === 'campaign'
+                                      {canDrill
                                         ? <button className="min-w-0 truncate text-left font-semibold transition hover:text-primary" title={hideNames ? alias(kind, r.name) : r.name} onClick={() => drill(r.id)}><Name kind={kind} value={r.name} /></button>
                                         : <span className="min-w-0 truncate font-semibold" title={hideNames ? alias(kind, r.name) : r.name}><Name kind={kind} value={r.name} /></span>}
                                     </div>
                                     <p className="mt-0.5 flex items-center gap-1.5 truncate text-xs text-muted">
-                                      <span className={clsx('inline-flex items-center gap-1', active ? 'text-ok' : '')}><span className={clsx('h-1.5 w-1.5 rounded-full', active ? 'bg-ok' : 'bg-subtle')} />{active ? 'Ativa' : 'Pausada'}</span>
-                                      {r.campaignName && <>· <Name kind="campanha" value={r.campaignName} /></>}
+                                      <span className={clsx('inline-flex items-center gap-1', active ? 'text-ok' : '')}><span className={clsx('h-1.5 w-1.5 rounded-full', active ? 'bg-ok' : 'bg-subtle')} />{active ? (fem ? 'Ativa' : 'Ativo') : (fem ? 'Pausada' : 'Pausado')}</span>
+                                      {parentLine(r)}
                                     </p>
                                   </div>
                                 </div>
@@ -459,7 +485,7 @@ export default function CampaignsPage() {
                   <p className="font-semibold">Sem campanha identificada: {int(q.data.unattributed.sales)} venda{q.data.unattributed.sales === 1 ? '' : 's'} · <span className="num">{money(Number(q.data.unattributed.revenueMinor), cur)}</span></p>
                   <p className="text-xs text-muted">
                     {q.data.unattributed.noUtm > 0 && <>{int(q.data.unattributed.noUtm)} sem UTM (orgânico, link direto ou UTM perdida no caminho). </>}
-                    {q.data.unattributed.unknownCampaign > 0 && <>{int(q.data.unattributed.unknownCampaign)} com UTM de {level === 'campaign' ? 'campanha' : 'conjunto'} que não está nesta conta (outra conta de anúncios, nome trocado ou excluída). </>}
+                    {q.data.unattributed.unknownCampaign > 0 && <>{int(q.data.unattributed.unknownCampaign)} com UTM de {noun(1)} que não está nesta conta (outra conta de anúncios, nome trocado ou excluída). </>}
                     Somadas às campanhas, dão o faturamento total do Resumo.
                     {(q.data.unattributed.pending ?? 0) > 0 && <> Além disso, {int(q.data.unattributed.pending!)} pendente(s) sem campanha.</>}
                   </p>
@@ -467,7 +493,7 @@ export default function CampaignsPage() {
                 <p className="num shrink-0 text-right text-sm">Total geral: <strong>{money(tot.revenue + Number(q.data.unattributed.revenueMinor), cur)}</strong></p>
               </div>
             )}
-            <p className="text-xs text-muted">Faixa vermelha: gasto sem vendas {source === 'tracked' ? 'rastreadas' : 'atribuídas'}. Vendas rastreadas são casadas quando utm_campaign/content/term/medium/id contém o nome ou o ID da {level === 'campaign' ? 'campanha' : 'conjunto'}. ROAS: <span className="text-err">abaixo de 1 = prejuízo</span>, 1–2 no limite, 2 ou mais lucrativo.</p>
+            <p className="text-xs text-muted">Faixa vermelha: gasto sem vendas {source === 'tracked' ? 'rastreadas' : 'atribuídas'}. Vendas rastreadas são casadas quando utm_campaign/content/term/medium/id contém o nome ou o ID {fem ? 'da' : 'do'} {noun(1)}{level === 'ad' ? ' (anúncio: utm_content = {{ad.name}} ou {{ad.id}})' : ''}. ROAS: <span className="text-err">abaixo de 1 = prejuízo</span>, 1–2 no limite, 2 ou mais lucrativo.</p>
           </div>
         )}
     </>
@@ -476,7 +502,7 @@ export default function CampaignsPage() {
 
 function Highlight({ icon, tone, label, item, empty }: {
   icon: ReactNode; tone: 'ok' | 'primary' | 'err'; label: string; empty: string;
-  item: { name: string; kind: 'campanha' | 'conjunto'; value: string; detail: string } | undefined | false;
+  item: { name: string; kind: 'campanha' | 'conjunto' | 'anuncio'; value: string; detail: string } | undefined | false;
 }) {
   const toneCls = { ok: 'bg-ok/10 text-ok', primary: 'bg-primary/10 text-primary', err: 'bg-err/10 text-err' }[tone];
   return (

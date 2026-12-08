@@ -165,25 +165,30 @@ export interface EntityRow extends MetricRow {
   objective?: string;
   campaignId?: string;
   campaignName?: string;
+  adsetId?: string;
+  adsetName?: string;
   dailyBudgetMinor: string | null;
   lifetimeBudgetMinor: string | null;
 }
 
 export async function entities(
-  ctx: Ctx, orgId: string, level: 'campaign' | 'adset', since: string, until: string, campaignIds: string[] = [],
+  ctx: Ctx, orgId: string, level: 'campaign' | 'adset' | 'ad', since: string, until: string, campaignIds: string[] = [], adsetIds: string[] = [],
 ): Promise<{ currency: string; rows: EntityRow[] } | null> {
   const conn = await getConnection(ctx, orgId);
   if (!conn || !conn.accountId || conn.status !== 'active') return null;
   try {
-    const key = `${level}:${conn.accountId}:${since}:${until}:${campaignIds.join(',')}`;
+    const key = `${level}:${conn.accountId}:${since}:${until}:${campaignIds.join(',')}${adsetIds.length ? `:${adsetIds.join(',')}` : ''}`;
     const raw = await cached(ctx, orgId, key, Math.min(ttlFor(until), 120), () =>
-      level === 'campaign' ? conn.client.campaigns(conn.accountId!, since, until) : conn.client.adsets(conn.accountId!, since, until, campaignIds));
+      level === 'campaign' ? conn.client.campaigns(conn.accountId!, since, until)
+        : level === 'adset' ? conn.client.adsets(conn.accountId!, since, until, campaignIds)
+          : conn.client.ads(conn.accountId!, since, until, campaignIds, adsetIds));
     const currency = conn.accountCurrency ?? 'BRL';
     const rows: EntityRow[] = raw.map((c: any) => ({
       ...metricsFromInsight(c.insights?.data?.[0]),
       currency,
       id: String(c.id), name: String(c.name ?? ''), status: String(c.status ?? ''), effectiveStatus: String(c.effective_status ?? c.status ?? ''),
       objective: c.objective, campaignId: c.campaign_id, campaignName: c.campaign?.name,
+      adsetId: c.adset_id != null ? String(c.adset_id) : undefined, adsetName: c.adset?.name,
       dailyBudgetMinor: c.daily_budget != null ? String(c.daily_budget) : null,
       lifetimeBudgetMinor: c.lifetime_budget != null ? String(c.lifetime_budget) : null,
     }));
