@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import clsx from 'clsx';
 import { ArrowDown, ArrowUp, ArrowUpDown, CircleDollarSign, Clock, Copy, Flame, Info, Megaphone, MousePointerClick, Pause, Pencil, Play, RefreshCw, Search, ShoppingBag, Target, TrendingDown, TrendingUp, Trophy, Wallet, X } from 'lucide-react';
-import { useMemo, useState, type ReactNode } from 'react';
+import { useMemo, useRef, useState, type ReactNode } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { PeriodPicker, usePeriod } from '../components/period';
 import { PageHeader } from '../components/shell';
@@ -63,9 +63,15 @@ export default function CampaignsPage() {
   const fem = kind === 'campanha';
 
   const key = ['campaigns', period.query, level, campaignIds, adsetIds];
+  // "Atualizar" busca direto na Meta (o servidor não usa os números guardados nesse pedido)
+  const freshRef = useRef(false);
   const q = useQuery<Resp>({
     queryKey: key,
-    queryFn: ({ signal }) => get(`/v1/meta/campaigns${qs({ ...period.query, level, campaignIds, adsetIds: adsetIds || undefined })}`, signal),
+    queryFn: ({ signal }) => {
+      const fresh = freshRef.current ? '1' : undefined;
+      freshRef.current = false;
+      return get(`/v1/meta/campaigns${qs({ ...period.query, level, campaignIds, adsetIds: adsetIds || undefined, fresh })}`, signal);
+    },
     refetchInterval: 180_000, // os dados da Meta mudam pouco minuto a minuto; menos pedidos ao servidor
   });
 
@@ -204,7 +210,7 @@ export default function CampaignsPage() {
       <PageHeader title="Campanhas" eyebrow="Meta Ads" description="Gasto da Meta lado a lado com as vendas confirmadas, casadas por UTM."
         actions={<>
           <PeriodPicker period={period} />
-          <Button icon={<RefreshCw className={clsx('h-4 w-4', q.isFetching && 'animate-spin')} />} onClick={() => q.refetch()} disabled={q.isFetching}>Atualizar</Button>
+          <Button icon={<RefreshCw className={clsx('h-4 w-4', q.isFetching && 'animate-spin')} />} onClick={() => { freshRef.current = true; void q.refetch(); }} disabled={q.isFetching}>Atualizar</Button>
         </>} />
 
       {q.isError ? <Card><ErrorState error={q.error} onRetry={() => q.refetch()} /></Card>

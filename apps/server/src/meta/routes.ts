@@ -146,10 +146,12 @@ export function metaRoutes(app: FastifyInstance, ctx: Ctx) {
       level: z.enum(['campaign', 'adset', 'ad']).default('campaign'),
       campaignIds: z.string().optional(),
       adsetIds: z.string().optional(),
+      /** botão "Atualizar": busca na Meta na hora, sem usar o cache */
+      fresh: z.enum(['1', 'true']).optional(),
     }), req.query);
     const w = reportWindow(q.preset as PeriodPreset, a.org.timezone, { since: q.since, until: q.until });
     const ids = (v?: string) => (v ?? '').split(',').map((s) => s.replace(/\D+/g, '')).filter(Boolean);
-    return campaignReport(ctx, a.org, q.level, w, ids(q.campaignIds), q.level === 'ad' ? ids(q.adsetIds) : []);
+    return campaignReport(ctx, a.org, q.level, w, ids(q.campaignIds), q.level === 'ad' ? ids(q.adsetIds) : [], !!q.fresh);
   });
 
   const entityParams = z.object({ id: z.string().regex(/^\d{5,30}$/) });
@@ -208,12 +210,12 @@ export function metaRoutes(app: FastifyInstance, ctx: Ctx) {
  */
 export async function campaignReport(
   ctx: Ctx, org: { id: string; timezone: string; reporting_currency: string }, level: 'campaign' | 'adset' | 'ad',
-  w: ReturnType<typeof reportWindow>, campaignIds: string[] = [], adsetIds: string[] = [],
+  w: ReturnType<typeof reportWindow>, campaignIds: string[] = [], adsetIds: string[] = [], fresh = false,
 ) {
   const q = { level };
   let data;
   try {
-    data = await entities(ctx, org.id, q.level, w.since, w.until, campaignIds, adsetIds);
+    data = await entities(ctx, org.id, q.level, w.since, w.until, campaignIds, adsetIds, fresh);
   } catch (e) {
     metaError(e);
   }
