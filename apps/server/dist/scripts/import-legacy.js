@@ -4807,242 +4807,807 @@ var require_lib2 = __commonJS({
   }
 });
 
-// ../../node_modules/.pnpm/sql-escaper@1.5.2/node_modules/sql-escaper/lib/index.js
+// ../../node_modules/.pnpm/sql-escaper@1.10.3/node_modules/sql-escaper/lib/index.js
 var require_lib3 = __commonJS({
-  "../../node_modules/.pnpm/sql-escaper@1.5.2/node_modules/sql-escaper/lib/index.js"(exports) {
+  "../../node_modules/.pnpm/sql-escaper@1.10.3/node_modules/sql-escaper/lib/index.js"(exports) {
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: true });
-    exports.raw = exports.format = exports.escape = exports.arrayToList = exports.bufferToString = exports.objectToValues = exports.escapeId = exports.temporalToString = exports.dateToString = void 0;
-    var buffer_1 = __require("buffer");
-    var CONTEXT_TRIGGER = new Uint8Array(128);
-    var SET_CLAUSE_TERMINATORS_BY_FIRST = {};
-    var SET_CLAUSE_TERMINATORS = [
-      "where",
-      "order",
-      "group",
-      "having",
-      "limit",
-      "union",
-      "returning",
-      "into",
-      "for",
-      "lock",
-      "offset",
-      "window",
-      "procedure",
-      "on"
-    ];
-    var regex = {
-      backtick: /`/g,
-      dot: /\./g,
-      timezone: /([+\-\s])(\d\d):?(\d\d)?/,
-      escapeChars: /[\0\b\t\n\r\x1a"'\\]/g
+    var buffer = __require("buffer");
+    var EXPAND_SYMBOL = /* @__PURE__ */ Symbol.for("sql-escaper.expand");
+    var raw = (sql) => {
+      if (typeof sql !== "string") throw new TypeError("argument sql must be a string");
+      return { toSqlString: () => sql };
     };
+    var hasOwnProperty = Object.prototype.hasOwnProperty;
+    var isRecord = (value) => typeof value === "object" && value !== null && !Array.isArray(value) && !(value instanceof Set) && !(value instanceof Map);
+    var isDate = (value) => Object.prototype.toString.call(value) === "[object Date]";
+    var isTemporal = (value) => Object.prototype.toString.call(value).startsWith("[object Temporal.");
+    var hasSqlString = (value) => typeof value === "object" && value !== null && "toSqlString" in value && typeof value.toSqlString === "function";
+    var isOwn = (value, key) => hasOwnProperty.call(value, key);
+    var isExpandable = (value) => !(Array.isArray(value) || value instanceof Uint8Array || value instanceof Date || hasSqlString(value) || isDate(value)) && (isRecord(value) || value instanceof Map);
+    var isMarkable = (value) => typeof value === "object" && value !== null && isExpandable(value) && !hasOwnProperty.call(value, EXPAND_SYMBOL);
+    var isMark = (value) => isOwn(value, EXPAND_SYMBOL) && value[EXPAND_SYMBOL] === true && isOwn(value, "value") && isMarkable(value.value);
+    var isColumnList = (columns) => {
+      if (!Array.isArray(columns)) return false;
+      const length = columns.length;
+      for (let index = 0; index < length; index++) if (typeof columns[index] !== "string") return false;
+      return true;
+    };
+    var pickColumns = (value, columns) => {
+      const picked = /* @__PURE__ */ new Map();
+      if (value instanceof Map) {
+        for (const column of columns) if (value.has(column)) picked.set(column, value.get(column));
+        return picked;
+      }
+      for (const column of columns) if (hasOwnProperty.call(value, column)) picked.set(column, value[column]);
+      return picked;
+    };
+    var expand = (value, columns) => {
+      if (!isMarkable(value) || isTemporal(value)) throw new TypeError("argument value must be an object or a Map");
+      if (columns === void 0) return {
+        [EXPAND_SYMBOL]: true,
+        value
+      };
+      if (!isColumnList(columns)) throw new TypeError("argument columns must be an array of strings");
+      return {
+        [EXPAND_SYMBOL]: true,
+        value: pickColumns(value, columns)
+      };
+    };
+    var isExpand = (value) => typeof value === "object" && value !== null && isMark(value) && isExpandable(value) && !isTemporal(value);
+    var sqlModeFlag = {
+      ansiQuotes: 1,
+      noBackslashEscapes: 2
+    };
+    var scanFlag = {
+      reportAmbiguousQuote: 4,
+      readAmbiguousQuoteInMode: 8,
+      reportAmbiguousCommentEnd: 16
+    };
+    var sqlModeByFlags = [
+      void 0,
+      Object.freeze({
+        ansiQuotes: true,
+        noBackslashEscapes: false
+      }),
+      Object.freeze({
+        ansiQuotes: false,
+        noBackslashEscapes: true
+      }),
+      Object.freeze({
+        ansiQuotes: true,
+        noBackslashEscapes: true
+      })
+    ];
+    var readNoBackslashEscapes = (sqlMode) => {
+      if (!hasOwnProperty.call(sqlMode, "noBackslashEscapes")) return false;
+      const noBackslashEscapes = sqlMode.noBackslashEscapes;
+      if (noBackslashEscapes === void 0) return false;
+      if (typeof noBackslashEscapes !== "boolean") throw new TypeError(`sqlMode.noBackslashEscapes must be a boolean, received ${noBackslashEscapes === null ? "null" : typeof noBackslashEscapes}`);
+      return noBackslashEscapes;
+    };
+    var toModeFlags = (sqlMode) => {
+      if (sqlMode === void 0 || sqlMode === null) return 0;
+      return (sqlMode.ansiQuotes === true ? sqlModeFlag.ansiQuotes : 0) | (readNoBackslashEscapes(sqlMode) ? sqlModeFlag.noBackslashEscapes : 0);
+    };
+    var MAY_OPEN_QUOTE_OR_COMMENT = /* @__PURE__ */ new Uint8Array(128);
     var charCode = {
       singleQuote: 39,
+      doubleQuote: 34,
       backtick: 96,
       backslash: 92,
+      hash: 35,
       dash: 45,
       slash: 47,
       asterisk: 42,
       exclamation: 33,
       plus: 43,
+      uppercaseM: 77,
       questionMark: 63,
+      colon: 58,
       comma: 44,
-      openParen: 40,
-      closeParen: 41,
+      openParenthesis: 40,
+      closeParenthesis: 41,
       semicolon: 59,
-      newline: 10,
       space: 32,
       tab: 9,
       carriageReturn: 13
     };
-    CONTEXT_TRIGGER[charCode.singleQuote] = 1;
-    CONTEXT_TRIGGER[charCode.backtick] = 1;
-    CONTEXT_TRIGGER[charCode.dash] = 1;
-    CONTEXT_TRIGGER[charCode.slash] = 1;
-    for (const word of SET_CLAUSE_TERMINATORS) {
-      const first = word.charCodeAt(0);
-      const bucket = SET_CLAUSE_TERMINATORS_BY_FIRST[first];
-      if (bucket)
-        bucket.push(word);
-      else
-        SET_CLAUSE_TERMINATORS_BY_FIRST[first] = [word];
-    }
-    var hasOwnProperty = Object.prototype.hasOwnProperty;
-    var isRecord = (value) => typeof value === "object" && value !== null && !Array.isArray(value) && !(value instanceof Set) && !(value instanceof Map);
-    var isWordChar = (code) => code >= 65 && code <= 90 || code >= 97 && code <= 122 || code >= 48 && code <= 57 || code === 95;
-    var isWhitespace = (code) => code === charCode.space || code === charCode.tab || code === charCode.newline || code === charCode.carriageReturn;
+    MAY_OPEN_QUOTE_OR_COMMENT[charCode.singleQuote] = 1;
+    MAY_OPEN_QUOTE_OR_COMMENT[charCode.doubleQuote] = 1;
+    MAY_OPEN_QUOTE_OR_COMMENT[charCode.backtick] = 1;
+    MAY_OPEN_QUOTE_OR_COMMENT[charCode.hash] = 1;
+    MAY_OPEN_QUOTE_OR_COMMENT[charCode.dash] = 1;
+    MAY_OPEN_QUOTE_OR_COMMENT[charCode.slash] = 1;
     var toLower = (code) => code | 32;
+    var isDigit = (code) => code >= 48 && code <= 57;
+    var isAsciiLetter = (code) => {
+      const lower = toLower(code);
+      return lower >= 97 && lower <= 122;
+    };
+    var isWordCharacter = (code) => isAsciiLetter(code) || isDigit(code) || code === 95;
+    var isWhitespace = (code) => code === charCode.space || code >= charCode.tab && code <= charCode.carriageReturn;
     var matchesWord = (sql, position, word, length) => {
       const wordLength = word.length;
-      for (let offset = 0; offset < wordLength; offset++)
-        if (toLower(sql.charCodeAt(position + offset)) !== word.charCodeAt(offset))
-          return false;
-      return (position === 0 || !isWordChar(sql.charCodeAt(position - 1))) && (position + wordLength >= length || !isWordChar(sql.charCodeAt(position + wordLength)));
+      for (let offset = 0; offset < wordLength; offset++) if (toLower(sql.charCodeAt(position + offset)) !== word.charCodeAt(offset)) return false;
+      return (position === 0 || !isWordCharacter(sql.charCodeAt(position - 1))) && (position + wordLength >= length || !isWordCharacter(sql.charCodeAt(position + wordLength)));
     };
-    var skipSqlContext = (sql, position) => {
-      const currentChar = sql.charCodeAt(position);
-      const nextChar = sql.charCodeAt(position + 1);
-      if (currentChar === charCode.singleQuote) {
-        for (let cursor = position + 1; cursor < sql.length; cursor++) {
-          if (sql.charCodeAt(cursor) === charCode.backslash)
-            cursor++;
-          else if (sql.charCodeAt(cursor) === charCode.singleQuote)
-            return cursor + 1;
-        }
-        return sql.length;
+    var skipDigits = (sql, start) => {
+      let end = start;
+      while (isDigit(sql.charCodeAt(end))) end++;
+      return end;
+    };
+    var hasExecutableCommentMarker = (sql, commentStart) => {
+      const marker = sql.charCodeAt(commentStart + 2);
+      return marker === charCode.exclamation || marker === charCode.plus || marker === charCode.uppercaseM && sql.charCodeAt(commentStart + 3) === charCode.exclamation;
+    };
+    var opensExecutableComment = (sql, position) => sql.charCodeAt(position) === charCode.slash && sql.charCodeAt(position + 1) === charCode.asterisk && hasExecutableCommentMarker(sql, position);
+    var indexOfExecutableCommentOpener = (sql, start) => {
+      for (let commentStart = sql.indexOf("/*", start); commentStart !== -1; commentStart = sql.indexOf("/*", commentStart + 2)) if (hasExecutableCommentMarker(sql, commentStart)) return commentStart;
+      return -1;
+    };
+    var opensBlockComment = (left, right) => left === charCode.slash && right === charCode.asterisk;
+    var closesBlockComment = (left, right) => left === charCode.asterisk && right === charCode.slash;
+    var formsCommentDelimiter = (left, right) => closesBlockComment(left, right) || opensBlockComment(left, right);
+    var opensDashComment = (afterDashes) => Number.isNaN(afterDashes) || afterDashes <= charCode.space;
+    var formsDashComment = (first, second, afterDashes) => first === charCode.dash && second === charCode.dash && opensDashComment(afterDashes);
+    var indexOfHiddenCommentDelimiter = (sql, contextStart, contextEnd, skipperNests) => {
+      const last = contextEnd - 1;
+      for (let index = contextStart + 1; index < last; index++) {
+        const code = sql.charCodeAt(index);
+        if (formsCommentDelimiter(code, sql.charCodeAt(index + 1)) && (skipperNests || code === charCode.asterisk)) return index;
       }
-      if (currentChar === charCode.backtick) {
+      return -1;
+    };
+    var versionStartOf = (sql, opener) => {
+      const markerEnd = sql.charCodeAt(opener + 2) === charCode.uppercaseM ? opener + 4 : opener + 3;
+      return sql.charCodeAt(markerEnd) === charCode.exclamation ? markerEnd + 1 : markerEnd;
+    };
+    var versionEndOf = (sql, opener) => sql.charCodeAt(opener + 2) === charCode.plus ? -1 : skipDigits(sql, versionStartOf(sql, opener));
+    var executableOpenersScanned = 0;
+    var skipLineComment = (sql, start) => {
+      const lineBreak = sql.indexOf("\n", start);
+      return lineBreak === -1 ? sql.length : lineBreak + 1;
+    };
+    var skipQuotedWithoutEscapes = (sql, position, quote) => {
+      const length = sql.length;
+      for (let cursor = position + 1; cursor < length; cursor++) {
+        if (sql.charCodeAt(cursor) !== quote) continue;
+        if (sql.charCodeAt(cursor + 1) !== quote) return cursor + 1;
+        cursor++;
+      }
+      return length;
+    };
+    var followsOddBackslashRun = (sql, position) => {
+      let runStart = position;
+      while (sql.charCodeAt(runStart - 1) === charCode.backslash) runStart--;
+      return (position - runStart & 1) === 1;
+    };
+    var rejectAmbiguousQuote = (position) => {
+      throw new TypeError(`argument sql has a quote after an odd number of backslashes at position ${position}, which the SQL modes read differently: pass the string that holds it as a value instead`);
+    };
+    var skipUnambiguousString = (sql, position, quote, modeFlags) => {
+      const length = sql.length;
+      for (let cursor = position + 1; cursor < length; cursor++) {
+        if (sql.charCodeAt(cursor) !== quote) continue;
+        if (followsOddBackslashRun(sql, cursor)) return (modeFlags & scanFlag.reportAmbiguousQuote) === 0 ? rejectAmbiguousQuote(cursor) : ~cursor;
+        if (sql.charCodeAt(cursor + 1) !== quote) return cursor + 1;
+        cursor++;
+      }
+      return length;
+    };
+    var skipSqlContext = (sql, position, modeFlags) => {
+      const currentCode = sql.charCodeAt(position);
+      if (currentCode === charCode.singleQuote || currentCode === charCode.doubleQuote) {
+        if ((modeFlags & sqlModeFlag.ansiQuotes) !== 0 && currentCode === charCode.doubleQuote) return skipQuotedWithoutEscapes(sql, position, currentCode);
+        if ((modeFlags & sqlModeFlag.noBackslashEscapes) !== 0) return (modeFlags & scanFlag.readAmbiguousQuoteInMode) === 0 ? skipUnambiguousString(sql, position, currentCode, modeFlags) : skipQuotedWithoutEscapes(sql, position, currentCode);
         const length = sql.length;
         for (let cursor = position + 1; cursor < length; cursor++) {
-          if (sql.charCodeAt(cursor) !== charCode.backtick)
-            continue;
-          if (sql.charCodeAt(cursor + 1) === charCode.backtick) {
-            cursor++;
-            continue;
-          }
-          return cursor + 1;
+          const code = sql.charCodeAt(cursor);
+          if (code === charCode.backslash) cursor++;
+          else if (code === currentCode) return cursor + 1;
         }
         return length;
       }
-      if (currentChar === charCode.dash && nextChar === charCode.dash) {
-        const afterDash = sql.charCodeAt(position + 2);
-        if (Number.isNaN(afterDash) || afterDash <= charCode.space) {
-          const lineBreak = sql.indexOf("\n", position + 2);
-          return lineBreak === -1 ? sql.length : lineBreak + 1;
-        }
+      if (currentCode === charCode.backtick) return skipQuotedWithoutEscapes(sql, position, currentCode);
+      if (currentCode === charCode.hash) return skipLineComment(sql, position + 1);
+      const nextCode = sql.charCodeAt(position + 1);
+      if (currentCode === charCode.dash && nextCode === charCode.dash) {
+        if (opensDashComment(sql.charCodeAt(position + 2))) return skipLineComment(sql, position + 2);
         return -1;
       }
-      if (currentChar === charCode.slash && nextChar === charCode.asterisk) {
-        const markerChar = sql.charCodeAt(position + 2);
-        if (markerChar === charCode.exclamation || markerChar === charCode.plus)
-          return -1;
+      if (currentCode === charCode.slash && nextCode === charCode.asterisk) {
+        if (hasExecutableCommentMarker(sql, position)) {
+          const commentEnd2 = sql.charCodeAt(position + 2) === charCode.uppercaseM ? plainMariaDbCommentEnd(sql, position, modeFlags) : -1;
+          if (commentEnd2 === -1) executableOpenersScanned = executableOpenersScanned + 1 | 0;
+          return commentEnd2;
+        }
         const commentEnd = sql.indexOf("*/", position + 2);
         return commentEnd === -1 ? sql.length : commentEnd + 2;
       }
       return -1;
     };
-    var findNextPlaceholder = (sql, start) => {
+    var plainMariaDbCommentEnd = (sql, opener, modeFlags) => {
+      const versionStart = versionStartOf(sql, opener);
+      const isVersioned = skipDigits(sql, versionStart) - versionStart >= 5;
+      const length = sql.length;
+      let holdsAmbiguousQuote = false;
+      for (let position = versionStart; position < length; position++) {
+        const code = sql.charCodeAt(position);
+        const nextCode = sql.charCodeAt(position + 1);
+        if (closesBlockComment(code, nextCode)) {
+          if (sql.charCodeAt(position + 2) !== charCode.asterisk) return -1;
+          return holdsAmbiguousQuote ? ~opener : position + 2;
+        }
+        if (code >= 128 || !MAY_OPEN_QUOTE_OR_COMMENT[code]) continue;
+        if (opensBlockComment(code, nextCode)) return -1;
+        let contextEnd = skipSqlContext(sql, position, modeFlags | scanFlag.reportAmbiguousQuote);
+        if (contextEnd < -1) {
+          if ((modeFlags & scanFlag.reportAmbiguousCommentEnd) === 0) return -1;
+          holdsAmbiguousQuote = true;
+          contextEnd = skipSqlContext(sql, position, modeFlags | scanFlag.readAmbiguousQuoteInMode);
+        }
+        if (contextEnd === -1) continue;
+        if (indexOfHiddenCommentDelimiter(sql, position, contextEnd, isVersioned) !== -1) return -1;
+        position = contextEnd - 1;
+      }
+      return -1;
+    };
+    var findNextQuestionMarkOrColon = (sql, start, modeFlags) => {
       const sqlLength = sql.length;
       for (let position = start; position < sqlLength; position++) {
         const code = sql.charCodeAt(position);
-        if (code === charCode.questionMark)
-          return position;
-        if (code < 128 && CONTEXT_TRIGGER[code]) {
-          const contextEnd = skipSqlContext(sql, position);
-          if (contextEnd !== -1)
-            position = contextEnd - 1;
+        if (code === charCode.questionMark || code === charCode.colon) return position;
+        if (code < 128 && MAY_OPEN_QUOTE_OR_COMMENT[code]) {
+          const contextEnd = skipSqlContext(sql, position, modeFlags);
+          if (contextEnd < -1) return contextEnd;
+          if (contextEnd !== -1) position = contextEnd - 1;
         }
       }
       return -1;
     };
-    var isInSetAssignmentList = (sql, setEnd, placeholderPosition) => {
-      const length = sql.length;
-      let depth = 0;
-      let sawContent = false;
-      let lastWasComma = false;
-      for (let i = setEnd; i < placeholderPosition; ) {
-        const code = sql.charCodeAt(i);
-        if (code < 128 && CONTEXT_TRIGGER[code]) {
-          const contextEnd = skipSqlContext(sql, i);
-          if (contextEnd !== -1) {
-            i = contextEnd;
-            sawContent = true;
-            lastWasComma = false;
-            continue;
-          }
-        }
-        if (isWhitespace(code)) {
-          i++;
-          continue;
-        }
-        if (code === charCode.openParen) {
-          depth++;
-          sawContent = true;
-          lastWasComma = false;
-          i++;
-          continue;
-        }
-        if (code === charCode.closeParen) {
-          if (--depth < 0)
-            return false;
-          sawContent = true;
-          lastWasComma = false;
-          i++;
-          continue;
-        }
-        if (isWordChar(code)) {
-          if (depth === 0 && !(code >= 48 && code <= 57)) {
-            const bucket = SET_CLAUSE_TERMINATORS_BY_FIRST[code | 32];
-            if (bucket) {
-              for (let t = 0; t < bucket.length; t++)
-                if (matchesWord(sql, i, bucket[t], length))
-                  return false;
-            }
-          }
-          do {
-            i++;
-          } while (i < placeholderPosition && isWordChar(sql.charCodeAt(i)));
-          sawContent = true;
-          lastWasComma = false;
-          continue;
-        }
-        if (depth === 0) {
-          if (code === charCode.semicolon)
-            return false;
-          if (code === charCode.comma) {
-            lastWasComma = true;
-            sawContent = true;
-            i++;
-            continue;
-          }
-        }
-        sawContent = true;
-        lastWasComma = false;
-        i++;
-      }
-      return depth === 0 && (!sawContent || lastWasComma);
+    var startsName = (code) => isDigit(code) || isAsciiLetter(code);
+    var mayHoldPlaceholder = (sql) => {
+      for (let colonPosition = sql.indexOf(":"); colonPosition !== -1; colonPosition = sql.indexOf(":", colonPosition + 1)) if (startsName(sql.charCodeAt(colonPosition + 1))) return true;
+      return sql.includes("?");
     };
-    var findSetKeyword = (sql, startFrom = 0) => {
+    var findNextNamedOrPositional = (sql, start, modeFlags) => {
+      let marker = findNextQuestionMarkOrColon(sql, start, modeFlags);
+      while (marker >= 0 && sql.charCodeAt(marker) === charCode.colon && !startsName(sql.charCodeAt(marker + 1))) marker = findNextQuestionMarkOrColon(sql, marker + 1, modeFlags);
+      return marker;
+    };
+    var readNameEnd = (sql, start) => {
+      let end = start + 1;
+      if (isDigit(sql.charCodeAt(start))) {
+        while (isDigit(sql.charCodeAt(end))) end++;
+        return end;
+      }
+      while (isWordCharacter(sql.charCodeAt(end))) end++;
+      return end;
+    };
+    var skipPastAmbiguousQuote = (sql, position) => {
+      const quote = sql.charCodeAt(position);
+      return sql.charCodeAt(position + 1) === quote ? skipQuotedWithoutEscapes(sql, position + 1, quote) : position + 1;
+    };
+    var reachesPlaceholder = (sql, start, readingFlags, alreadyRead) => {
       const length = sql.length;
-      for (let position = startFrom; position < length; position++) {
+      for (let position = start; position < length; position++) {
+        if (alreadyRead[position] === 1) return false;
+        alreadyRead[position] = 1;
         const code = sql.charCodeAt(position);
-        if (code < 128 && CONTEXT_TRIGGER[code]) {
-          const contextEnd = skipSqlContext(sql, position);
-          if (contextEnd !== -1) {
-            position = contextEnd - 1;
-            continue;
-          }
-        }
-        const lower = code | 32;
-        if (lower === 115 && matchesWord(sql, position, "set", length))
-          return position + 3;
-        if (lower === 107 && matchesWord(sql, position, "key", length)) {
-          let cursor = position + 3;
-          while (cursor < length && isWhitespace(sql.charCodeAt(cursor)))
-            cursor++;
-          if (matchesWord(sql, cursor, "update", length))
-            return cursor + 6;
-        }
+        if (code === charCode.questionMark) return true;
+        if (code === charCode.colon && startsName(sql.charCodeAt(position + 1))) return true;
+        if (code >= 128 || !MAY_OPEN_QUOTE_OR_COMMENT[code]) continue;
+        const contextEnd = skipSqlContext(sql, position, readingFlags);
+        if (contextEnd === -1) continue;
+        position = (contextEnd < -1 ? skipPastAmbiguousQuote(sql, ~contextEnd) : contextEnd) - 1;
+      }
+      return false;
+    };
+    var rejectPlaceholderAfterAmbiguousQuote = (checks, quotePosition, searchStart) => {
+      const sql = checks.sql;
+      const modeFlags = checks.modeFlags;
+      if (reachesPlaceholder(sql, skipPastAmbiguousQuote(sql, quotePosition), modeFlags & ~scanFlag.reportAmbiguousCommentEnd, checks.readWithCommentsAsSql) || reachesPlaceholder(sql, searchStart, modeFlags & ~sqlModeFlag.noBackslashEscapes, checks.readWithBackslashEscapes)) rejectAmbiguousQuote(quotePosition);
+    };
+    var skipCommentWithAmbiguousQuote = (checks, opener) => {
+      const sql = checks.sql;
+      const modeFlags = checks.modeFlags;
+      let searchStart = opener;
+      let placeholder = findNextNamedOrPositional(sql, opener + 1, modeFlags);
+      while (placeholder >= 0) {
+        searchStart = placeholder + 1;
+        placeholder = findNextNamedOrPositional(sql, searchStart, modeFlags);
+      }
+      rejectPlaceholderAfterAmbiguousQuote(checks, ~placeholder, searchStart);
+      return skipSqlContext(sql, opener, modeFlags | scanFlag.readAmbiguousQuoteInMode);
+    };
+    var endsWithBareColon = (sql, start, modeFlags) => {
+      const last = sql.length - 1;
+      if (sql.charCodeAt(last) !== charCode.colon) return false;
+      let marker = findNextQuestionMarkOrColon(sql, start, modeFlags);
+      while (marker >= 0 && marker < last) marker = findNextQuestionMarkOrColon(sql, marker + 1, modeFlags);
+      return marker === last;
+    };
+    var createAmbiguousQuoteChecks = (sql, modeFlags) => ({
+      sql,
+      modeFlags,
+      readWithCommentsAsSql: new Uint8Array(sql.length),
+      readWithBackslashEscapes: new Uint8Array(sql.length)
+    });
+    var findNextConvertiblePastAmbiguousQuotes = (checks, start, stop) => {
+      const sql = checks.sql;
+      let searchStart = start;
+      let position = stop;
+      while (position < -1 && sql.charCodeAt(~position) === charCode.slash) {
+        searchStart = skipCommentWithAmbiguousQuote(checks, ~position);
+        position = findNextNamedOrPositional(sql, searchStart, checks.modeFlags);
+      }
+      if (position >= -1) return position;
+      rejectPlaceholderAfterAmbiguousQuote(checks, ~position, searchStart);
+      return -1;
+    };
+    var findNextSwallowed = (maskedSql, start, modeFlags) => {
+      const position = findNextNamedOrPositional(maskedSql, start, modeFlags | scanFlag.reportAmbiguousQuote);
+      return Math.max(position, -1);
+    };
+    var findSwallowedPlaceholder = (sql, start, modeFlags) => {
+      let position = findNextSwallowed(sql, start, modeFlags);
+      while (position !== -1) {
+        let end = position + 1;
+        while (sql.charCodeAt(end) === charCode.questionMark) end++;
+        if (sql.charCodeAt(position) === charCode.questionMark && end - position <= 2) return position;
+        position = findNextSwallowed(sql, end, modeFlags);
       }
       return -1;
     };
-    var isDate = (value) => Object.prototype.toString.call(value) === "[object Date]";
-    var isTemporal = (value) => Object.prototype.toString.call(value).startsWith("[object Temporal.");
-    var hasSqlString = (value) => typeof value === "object" && value !== null && "toSqlString" in value && typeof value.toSqlString === "function";
+    var commentConflict = {
+      hiddenDelimiter: 0,
+      overlappingEnd: 1,
+      overlappingStart: 2,
+      divergentEnd: 3
+    };
+    var writesCommentDelimiter = (text, before, after) => {
+      const length = text.length;
+      let previous = before;
+      for (let index = 0; index < length; index++) {
+        const code = text.charCodeAt(index);
+        if (formsCommentDelimiter(previous, code)) return true;
+        previous = code;
+      }
+      return formsCommentDelimiter(previous, after);
+    };
+    var rejectCommentDelimiter = (sql, placeholderPosition, placeholderEnd, text) => {
+      if (writesCommentDelimiter(text, sql.charCodeAt(placeholderPosition - 1), sql.charCodeAt(placeholderEnd))) throw new TypeError(`argument sql has a placeholder at position ${placeholderPosition} inside an executable comment or optimizer hint, and its value forms */ or /*, which a server that skips the comment reads as comment syntax: move the placeholder out of the comment`);
+    };
+    var rejectPlaceholderInVersion = (position) => {
+      throw new TypeError(`argument sql has a placeholder at position ${position} in the version of an executable comment, where its value would decide which servers run the comment: move the placeholder out of the version`);
+    };
+    var rejectCommentConflict = (sql, conflict, position) => {
+      switch (conflict) {
+        case commentConflict.hiddenDelimiter:
+          throw new TypeError(`argument sql has ${sql.slice(position, position + 2)} at position ${position} in a string, identifier, or line comment inside an executable comment or optimizer hint, which a server that skips the comment reads as comment syntax: remove it from the comment`);
+        case commentConflict.overlappingEnd:
+          throw new TypeError(`argument sql has */* at position ${position}, where a server ends an executable comment or optimizer hint but format reads the start of another comment: put a space between */ and *`);
+        case commentConflict.overlappingStart:
+          throw new TypeError(`argument sql has /*/ at position ${position}, where a server that does not nest comments ends one but format reads the start of another: put a space between / and */`);
+        default:
+          throw new TypeError(`argument sql has */ at position ${position}, which servers that run the executable comments around it and servers that skip them read as the end of different comments: remove the comment nested in the executable comment or optimizer hint`);
+      }
+    };
+    var readingState = {
+      outside: 1,
+      strayComment: 2,
+      running: 4,
+      commentInRunning: 8,
+      skippedInRunning: 16,
+      commentInSkippedInRunning: 32,
+      skipped: 64,
+      commentInSkipped: 128,
+      plain: 256
+    };
+    var READING_STATE_SETS = 512;
+    var OUTSIDE_STATES = readingState.outside | readingState.strayComment;
+    var TOKENIZING_STATES = readingState.outside | readingState.running;
+    var NESTING_STATES = readingState.skipped | readingState.skippedInRunning;
+    var NON_NESTING_SKIPPING_STATES = readingState.strayComment | readingState.commentInRunning | readingState.commentInSkippedInRunning | readingState.commentInSkipped | readingState.plain;
+    var COMMENT_IN_SQL_STATES = readingState.strayComment | readingState.commentInRunning | readingState.plain;
+    var SKIPPING_STATES = NESTING_STATES | NON_NESTING_SKIPPING_STATES;
+    var INSIDE_STATES = 511 & ~OUTSIDE_STATES;
+    var buildTransition = (successorsOf) => {
+      const table = new Uint16Array(READING_STATE_SETS);
+      for (let states = 1; states < READING_STATE_SETS; states++) table[states] = table[states & states - 1] | successorsOf(states & -states);
+      return table;
+    };
+    var endSkippedComment = (state) => {
+      switch (state) {
+        case readingState.strayComment:
+        case readingState.skipped:
+        case readingState.plain:
+          return readingState.outside;
+        case readingState.commentInRunning:
+        case readingState.skippedInRunning:
+          return readingState.running;
+        case readingState.commentInSkippedInRunning:
+          return readingState.skippedInRunning;
+        case readingState.commentInSkipped:
+          return readingState.skipped;
+        default:
+          return state;
+      }
+    };
+    var endComment = (state) => state === readingState.running ? readingState.outside : endSkippedComment(state);
+    var nestInSkippedComment = (state) => {
+      if (state === readingState.skipped) return readingState.commentInSkipped;
+      if (state === readingState.skippedInRunning) return readingState.commentInSkippedInRunning;
+      return state;
+    };
+    var openPlainComment = (state) => state === readingState.running ? readingState.commentInRunning : nestInSkippedComment(state);
+    var openRunningComment = (state) => state === readingState.outside ? readingState.running : nestInSkippedComment(state);
+    var openVersionedComment = (state) => {
+      if (state === readingState.outside) return readingState.running | readingState.skipped;
+      if (state === readingState.running) return readingState.running | readingState.skippedInRunning;
+      return nestInSkippedComment(state);
+    };
+    var openNonNestingComment = (state) => state === readingState.outside ? readingState.plain : openPlainComment(state);
+    var SKIPPED_COMMENT_ENDS = buildTransition(endSkippedComment);
+    var COMMENT_ENDS = buildTransition(endComment);
+    var SKIPPED_COMMENT_NESTS = buildTransition(nestInSkippedComment);
+    var PLAIN_COMMENT_OPENS = buildTransition(openPlainComment);
+    var RUNNING_COMMENT_OPENS = buildTransition(openRunningComment);
+    var VERSIONED_COMMENT_OPENS = buildTransition(openVersionedComment);
+    var NON_NESTING_COMMENT_OPENS = buildTransition(openNonNestingComment);
+    var openingTransitionOf = (sql, opener, readsMariaDbMarker) => {
+      const marker = sql.charCodeAt(opener + 2);
+      if (marker === charCode.plus || marker === charCode.uppercaseM && !readsMariaDbMarker) return NON_NESTING_COMMENT_OPENS;
+      const versionStart = readsMariaDbMarker ? versionStartOf(sql, opener) : opener + 3;
+      return skipDigits(sql, versionStart) - versionStart >= 5 ? VERSIONED_COMMENT_OPENS : RUNNING_COMMENT_OPENS;
+    };
+    var createCommentReader = (sql, modeFlags, firstOpener) => ({
+      sql,
+      modeFlags,
+      overlappingSlashes: [],
+      stackedVersioned: [],
+      position: 0,
+      mySqlStates: readingState.outside,
+      mariaDbStates: readingState.outside,
+      conflictPosition: -1,
+      conflict: commentConflict.divergentEnd,
+      versionEnd: -1,
+      agreedEnd: -1,
+      strayCommentStart: 0,
+      nextOpener: firstOpener,
+      stackedDepth: 0,
+      stackedSkippableDepth: 0,
+      stackedHintDepth: 0,
+      stackedMariaDbDepth: 0,
+      stacksWithMariaDbComment: false,
+      stackedVersionEnd: -1,
+      stackedEnd: -1,
+      exposedPlaceholder: -2
+    });
+    var recordConflict = (reader, at, kind) => {
+      if (reader.conflictPosition !== -1) return;
+      reader.conflictPosition = at;
+      reader.conflict = kind;
+    };
+    var enterStackedComment = (reader, opener) => {
+      const sql = reader.sql;
+      const marker = sql.charCodeAt(opener + 2);
+      const isHint = marker === charCode.plus;
+      const isMariaDb = marker === charCode.uppercaseM;
+      const versionStart = versionStartOf(sql, opener);
+      const digitsEnd = isHint ? versionStart : skipDigits(sql, versionStart);
+      const isVersioned = digitsEnd - versionStart >= 5;
+      if (reader.stackedMariaDbDepth !== 0 || isMariaDb && reader.stackedDepth > 0) reader.stacksWithMariaDbComment = true;
+      reader.stackedDepth++;
+      reader.stackedVersioned[reader.stackedDepth] = isVersioned;
+      reader.stackedVersionEnd = isHint ? -1 : digitsEnd;
+      if (isHint) reader.stackedHintDepth = reader.stackedDepth;
+      if (isMariaDb && reader.stackedMariaDbDepth === 0) reader.stackedMariaDbDepth = reader.stackedDepth;
+      if (reader.stackedSkippableDepth === 0 && (isHint || isVersioned || isMariaDb)) reader.stackedSkippableDepth = reader.stackedDepth;
+    };
+    var leaveStackedComment = (reader, end) => {
+      const depth = reader.stackedDepth;
+      if (reader.stackedHintDepth === depth) reader.stackedHintDepth = 0;
+      if (reader.stackedSkippableDepth === depth) reader.stackedSkippableDepth = 0;
+      if (reader.stackedMariaDbDepth === depth) reader.stackedMariaDbDepth = 0;
+      reader.stackedDepth = depth - 1;
+      if (depth > 1) return;
+      reader.stackedEnd = reader.stacksWithMariaDbComment ? -1 : end;
+      reader.stacksWithMariaDbComment = false;
+    };
+    var stackedSkipperNests = (reader) => reader.stackedSkippableDepth !== 0 && reader.stackedHintDepth === 0 && (reader.stackedVersioned[reader.stackedDepth] === true || reader.stacksWithMariaDbComment && reader.stackedVersioned[reader.stackedSkippableDepth] === true);
+    var settleEnd = (reader, end, statesBefore) => {
+      const states = reader.mySqlStates | reader.mariaDbStates;
+      if ((states & INSIDE_STATES) === 0) {
+        if ((statesBefore & OUTSIDE_STATES) === 0) reader.agreedEnd = end + 2;
+        return;
+      }
+      if ((states & OUTSIDE_STATES) !== 0) recordConflict(reader, end, commentConflict.divergentEnd);
+    };
+    var endCommentsAt = (reader, end, transition) => {
+      const statesBefore = reader.mySqlStates | reader.mariaDbStates;
+      reader.mySqlStates = transition[reader.mySqlStates];
+      reader.mariaDbStates = transition[reader.mariaDbStates];
+      settleEnd(reader, end, statesBefore);
+    };
+    var openStrayComment = (reader, opener, readsMariaDbMarker) => {
+      if (opensExecutableComment(reader.sql, opener)) return openingTransitionOf(reader.sql, opener, readsMariaDbMarker)[readingState.outside];
+      reader.strayCommentStart = opener + 2;
+      return readingState.strayComment;
+    };
+    var endWalkedComments = (states, enders, strayStates) => {
+      const ended = COMMENT_ENDS[states & enders] | states & ~enders & ~readingState.outside;
+      return (states & readingState.outside) === 0 ? ended : ended | strayStates;
+    };
+    var readCommentEnd = (reader, end) => {
+      const endsStacked = reader.stackedDepth > 0;
+      const enders = end < reader.strayCommentStart ? INSIDE_STATES : INSIDE_STATES | readingState.strayComment;
+      const states = reader.mySqlStates | reader.mariaDbStates;
+      const endsReading = (states & enders) !== 0;
+      if (endsStacked) leaveStackedComment(reader, end + 2);
+      if (!(endsReading || endsStacked)) return end + 1;
+      const opensAfter = reader.sql.charCodeAt(end + 2) === charCode.asterisk;
+      if (opensAfter) {
+        recordConflict(reader, end, commentConflict.overlappingEnd);
+        if (endsReading) reader.overlappingSlashes.push(end + 1);
+      }
+      if (!endsReading) return end + 1;
+      const opensStray = opensAfter && (states & readingState.outside) !== 0;
+      reader.mySqlStates = endWalkedComments(reader.mySqlStates, enders, opensStray ? openStrayComment(reader, end + 1, false) : readingState.outside);
+      reader.mariaDbStates = endWalkedComments(reader.mariaDbStates, enders, opensStray ? openStrayComment(reader, end + 1, true) : readingState.outside);
+      settleEnd(reader, end, states);
+      return end + 2;
+    };
+    var openComment = (reader, opener) => {
+      const sql = reader.sql;
+      if (((reader.mySqlStates | reader.mariaDbStates) & TOKENIZING_STATES) !== 0) reader.versionEnd = versionEndOf(sql, opener);
+      reader.mySqlStates = openingTransitionOf(sql, opener, false)[reader.mySqlStates];
+      reader.mariaDbStates = openingTransitionOf(sql, opener, true)[reader.mariaDbStates];
+    };
+    var readOpener = (reader, opener) => {
+      if (reader.stackedHintDepth === 0) enterStackedComment(reader, opener);
+      openComment(reader, opener);
+    };
+    var readBlockComment = (reader, start, end) => {
+      const sql = reader.sql;
+      const isMariaDbFallback = hasExecutableCommentMarker(sql, start);
+      if (reader.stackedDepth > 0 && (reader.stackedMariaDbDepth !== 0 || isMariaDbFallback)) reader.stacksWithMariaDbComment = true;
+      if (reader.stackedHintDepth !== 0) leaveStackedComment(reader, end);
+      if (isMariaDbFallback) {
+        openComment(reader, start);
+        endCommentsAt(reader, end - 2, COMMENT_ENDS);
+        return;
+      }
+      const states = reader.mySqlStates | reader.mariaDbStates;
+      if (sql.charCodeAt(start + 2) === charCode.slash && (states & NON_NESTING_SKIPPING_STATES) !== 0) {
+        recordConflict(reader, start, commentConflict.overlappingStart);
+        if ((states & COMMENT_IN_SQL_STATES) !== 0) reader.overlappingSlashes.push(start);
+        reader.mySqlStates &= ~NON_NESTING_SKIPPING_STATES;
+        reader.mariaDbStates &= ~NON_NESTING_SKIPPING_STATES;
+      }
+      reader.mySqlStates = PLAIN_COMMENT_OPENS[reader.mySqlStates];
+      reader.mariaDbStates = PLAIN_COMMENT_OPENS[reader.mariaDbStates];
+      if (end - 2 > start + 1 && closesBlockComment(sql.charCodeAt(end - 2), sql.charCodeAt(end - 1))) endCommentsAt(reader, end - 2, SKIPPED_COMMENT_ENDS);
+    };
+    var passHiddenDelimiters = (sql, start, end, state) => {
+      const last = end - 1;
+      let current = state;
+      for (let index = start + 1; index < last; index++) {
+        const code = sql.charCodeAt(index);
+        const nextCode = sql.charCodeAt(index + 1);
+        if ((current & NESTING_STATES) !== 0 && opensBlockComment(code, nextCode)) {
+          current = nestInSkippedComment(current);
+          index++;
+        } else if (closesBlockComment(code, nextCode)) {
+          current = endSkippedComment(current);
+          index++;
+          if ((current & TOKENIZING_STATES) !== 0) return ~(index + 1);
+        }
+      }
+      return current;
+    };
+    var blankMariaDbMarkers = (sql) => sql.split("/*M!").join("/*  ");
+    var recordExposedPlaceholder = (reader, sqlStart, readsMariaDbMarker) => {
+      if (reader.exposedPlaceholder !== -1) return;
+      reader.exposedPlaceholder = findSwallowedPlaceholder(readsMariaDbMarker ? reader.sql : blankMariaDbMarkers(reader.sql), sqlStart, reader.modeFlags);
+    };
+    var passSkippingReadings = (reader, start, end, readsMariaDbMarker) => {
+      const states = readsMariaDbMarker ? reader.mariaDbStates : reader.mySqlStates;
+      let passed = states & ~SKIPPING_STATES;
+      for (let skipping = states & SKIPPING_STATES; skipping !== 0; skipping &= skipping - 1) {
+        const state = passHiddenDelimiters(reader.sql, start, end, skipping & -skipping);
+        if (state >= 0) passed |= state;
+        else recordExposedPlaceholder(reader, ~state, readsMariaDbMarker);
+      }
+      return passed;
+    };
+    var readSkippedText = (reader, start, end) => {
+      const states = reader.mySqlStates | reader.mariaDbStates;
+      const readingSkips = (states & SKIPPING_STATES) !== 0;
+      if (!readingSkips && reader.stackedSkippableDepth === 0) return;
+      const skipperNests = (states & NESTING_STATES) !== 0 || stackedSkipperNests(reader);
+      const delimiter = indexOfHiddenCommentDelimiter(reader.sql, start, end, skipperNests);
+      if (delimiter === -1) return;
+      recordConflict(reader, delimiter, commentConflict.hiddenDelimiter);
+      if (!readingSkips) return;
+      if (reader.exposedPlaceholder !== -2) {
+        reader.mySqlStates = passSkippingReadings(reader, start, end, false);
+        reader.mariaDbStates = passSkippingReadings(reader, start, end, true);
+        return;
+      }
+      if (skipperNests && indexOfHiddenCommentDelimiter(reader.sql, start, end, false) === -1) {
+        reader.mySqlStates = SKIPPED_COMMENT_NESTS[reader.mySqlStates];
+        reader.mariaDbStates = SKIPPED_COMMENT_NESTS[reader.mariaDbStates];
+        return;
+      }
+      reader.mySqlStates &= ~SKIPPING_STATES;
+      reader.mariaDbStates &= ~SKIPPING_STATES;
+    };
+    var executableCommentLocation = {
+      outside: 0,
+      inside: 1,
+      noneAhead: 2,
+      afterEnd: 3
+    };
+    var readAt = (reader, at) => {
+      const sql = reader.sql;
+      const code = sql.charCodeAt(at);
+      if (code === charCode.asterisk) return sql.charCodeAt(at + 1) === charCode.slash ? readCommentEnd(reader, at) : at + 1;
+      if (code >= 128 || !MAY_OPEN_QUOTE_OR_COMMENT[code]) return at + 1;
+      const contextEnd = skipSqlContext(sql, at, reader.modeFlags);
+      if (contextEnd === -1) {
+        if (opensExecutableComment(sql, at)) readOpener(reader, at);
+        return at + 1;
+      }
+      if (contextEnd < -1) return sql.length;
+      if (code === charCode.slash) readBlockComment(reader, at, contextEnd);
+      else readSkippedText(reader, at, contextEnd);
+      return contextEnd;
+    };
+    var isOutsideEveryComment = (reader) => reader.stackedDepth === 0 && ((reader.mySqlStates | reader.mariaDbStates) & ~readingState.outside) === 0;
+    var nextOpenerFrom = (reader, position) => {
+      if (reader.nextOpener !== -1 && reader.nextOpener < position) reader.nextOpener = indexOfExecutableCommentOpener(reader.sql, position);
+      return reader.nextOpener;
+    };
+    var advanceReader = (reader, limit, stopsAtConflict) => {
+      let position = reader.position;
+      while (position < limit) {
+        if (stopsAtConflict && reader.conflictPosition !== -1) break;
+        if (isOutsideEveryComment(reader)) {
+          const nextOpener = nextOpenerFrom(reader, position);
+          if (nextOpener === -1 || nextOpener >= limit) {
+            position = limit;
+            break;
+          }
+        }
+        position = readAt(reader, position);
+      }
+      reader.position = position;
+    };
+    var locateInComments = (reader, placeholderPosition) => {
+      if (reader.conflictPosition === -1 && isOutsideEveryComment(reader) && nextOpenerFrom(reader, reader.position) === -1) return executableCommentLocation.noneAhead;
+      advanceReader(reader, placeholderPosition, true);
+      if (reader.conflictPosition !== -1 && reader.conflictPosition < placeholderPosition) rejectCommentConflict(reader.sql, reader.conflict, reader.conflictPosition);
+      if (placeholderPosition === reader.versionEnd || placeholderPosition === reader.stackedVersionEnd) rejectPlaceholderInVersion(placeholderPosition);
+      if (reader.stackedDepth > 0 || ((reader.mySqlStates | reader.mariaDbStates) & INSIDE_STATES) !== 0) return executableCommentLocation.inside;
+      return reader.agreedEnd === placeholderPosition && reader.stackedEnd === placeholderPosition ? executableCommentLocation.afterEnd : executableCommentLocation.outside;
+    };
+    var maskOverlappingSlashes = (sql, modeFlags, firstOpener) => {
+      if (firstOpener === -1 || sql.indexOf("*/*", firstOpener) === -1 && sql.indexOf("/*/", firstOpener) === -1) return sql;
+      const reader = createCommentReader(sql, modeFlags | scanFlag.reportAmbiguousQuote, firstOpener);
+      advanceReader(reader, sql.length, false);
+      const slashes = reader.overlappingSlashes;
+      const count = slashes.length;
+      if (count === 0) return sql;
+      let masked = "";
+      let chunkStart = 0;
+      for (let index = 0; index < count; index++) {
+        const slash = slashes[index];
+        masked += sql.slice(chunkStart, slash) + " ";
+        chunkStart = slash + 1;
+      }
+      return masked + sql.slice(chunkStart);
+    };
+    var rejectSwallowedPlaceholder = (maskedSql, start, modeFlags, commentReader) => {
+      const position = findSwallowedPlaceholder(maskedSql, start, modeFlags);
+      if (position !== -1) locateInComments(commentReader, position);
+    };
+    var rejectExposedPlaceholder = (sql, modeFlags, firstOpener, start) => {
+      const firstEnd = sql.indexOf("*/", start);
+      if (firstEnd === -1 || sql.indexOf("?", firstEnd + 2) === -1) return;
+      const reader = createCommentReader(sql, modeFlags | scanFlag.reportAmbiguousQuote, firstOpener);
+      reader.exposedPlaceholder = -1;
+      advanceReader(reader, sql.length, false);
+      if (reader.exposedPlaceholder !== -1) rejectCommentConflict(sql, reader.conflict, reader.conflictPosition);
+    };
+    var rejectPlaceholderPastAmbiguousQuotes = (commentReader, firstOpener, start) => {
+      const sql = commentReader.sql;
+      const scanFlags = commentReader.modeFlags | scanFlag.readAmbiguousQuoteInMode;
+      const maskedSql = maskOverlappingSlashes(sql, scanFlags, firstOpener);
+      if (maskedSql !== sql) rejectSwallowedPlaceholder(maskedSql, start, scanFlags, commentReader);
+      rejectExposedPlaceholder(sql, scanFlags, firstOpener, start);
+    };
+    var maskForPositional = (sql, modeFlags) => maskOverlappingSlashes(sql, modeFlags, indexOfExecutableCommentOpener(sql, 0));
+    var nearestPosition = (left, right) => {
+      if (left === -1) return right;
+      if (right === -1 || left <= right) return left;
+      return right;
+    };
+    var rejectMissingValues = (placeholderPosition, values) => {
+      throw new TypeError(`argument sql has a placeholder at position ${placeholderPosition}, but argument values is ${values}: pass an object that holds the value of each placeholder`);
+    };
+    var toPositional = (sql, values, sqlMode) => {
+      if (typeof sql !== "string") throw new TypeError("argument sql must be a string");
+      if (!mayHoldPlaceholder(sql)) return {
+        sql,
+        values: []
+      };
+      const modeFlags = toModeFlags(sqlMode) | scanFlag.reportAmbiguousQuote | scanFlag.reportAmbiguousCommentEnd;
+      const inModeFlags = modeFlags | scanFlag.readAmbiguousQuoteInMode;
+      const openersBefore = executableOpenersScanned;
+      let ambiguousQuoteChecks;
+      let placeholderPosition = findNextNamedOrPositional(sql, 0, modeFlags);
+      if (placeholderPosition < -1) {
+        ambiguousQuoteChecks = createAmbiguousQuoteChecks(sql, modeFlags);
+        placeholderPosition = findNextConvertiblePastAmbiguousQuotes(ambiguousQuoteChecks, 0, placeholderPosition);
+      }
+      let readsOverlaps = executableOpenersScanned === openersBefore;
+      let maskedSql = readsOverlaps ? sql : maskForPositional(sql, inModeFlags);
+      let swallowedPosition = maskedSql === sql ? -1 : findNextSwallowed(maskedSql, 0, inModeFlags);
+      let position = nearestPosition(placeholderPosition, swallowedPosition);
+      if (position === -1) return {
+        sql,
+        values: []
+      };
+      if (values === void 0 || values === null) return rejectMissingValues(position, values);
+      const valuesByName = values;
+      const positionalValues = [];
+      let result = "";
+      let chunkStart = 0;
+      let questionMarks = 0;
+      do {
+        const isQuestionMark = sql.charCodeAt(position) === charCode.questionMark;
+        const placeholderEnd = isQuestionMark ? position + 1 : readNameEnd(sql, position + 1);
+        const followsColon = position > chunkStart && sql.charCodeAt(position - 1) === charCode.colon;
+        positionalValues.push(isQuestionMark ? valuesByName[questionMarks++] : valuesByName[sql.slice(position + 1, placeholderEnd)]);
+        result += followsColon ? sql.slice(chunkStart, position - 1) + "??" : sql.slice(chunkStart, position) + "?";
+        chunkStart = placeholderEnd;
+        if (position === placeholderPosition) placeholderPosition = findNextNamedOrPositional(sql, placeholderEnd, modeFlags);
+        if (placeholderPosition < -1) {
+          if (ambiguousQuoteChecks === void 0) ambiguousQuoteChecks = createAmbiguousQuoteChecks(sql, modeFlags);
+          placeholderPosition = findNextConvertiblePastAmbiguousQuotes(ambiguousQuoteChecks, placeholderEnd, placeholderPosition);
+        }
+        if (position === swallowedPosition) swallowedPosition = findNextSwallowed(maskedSql, placeholderEnd, inModeFlags);
+        if (readsOverlaps && executableOpenersScanned !== openersBefore) {
+          readsOverlaps = false;
+          maskedSql = maskForPositional(sql, inModeFlags);
+          if (maskedSql !== sql) swallowedPosition = findNextSwallowed(maskedSql, placeholderEnd, inModeFlags);
+        }
+        position = nearestPosition(placeholderPosition, swallowedPosition);
+      } while (position !== -1);
+      const length = sql.length;
+      if (chunkStart < length) result += sql.slice(chunkStart, endsWithBareColon(sql, chunkStart, inModeFlags) ? length - 1 : length);
+      return {
+        sql: result,
+        values: positionalValues
+      };
+    };
+    var regex$3 = {
+      backslash: /\\/g,
+      charactersToEscape: /[\0\b\t\n\r\x1a"'\\]/g
+    };
     var escapeString = (value) => {
-      const escapeChars = regex.escapeChars;
-      escapeChars.lastIndex = 0;
-      const first = escapeChars.exec(value);
-      if (first === null)
-        return `'${value}'`;
+      const charactersToEscape = regex$3.charactersToEscape;
+      charactersToEscape.lastIndex = 0;
+      const first = charactersToEscape.exec(value);
+      if (first === null) return `'${value}'`;
       const length = value.length;
       let result = "'" + value.slice(0, first.index);
       let chunkStart = first.index;
-      for (let i = first.index; i < length; i++) {
+      for (let index = first.index; index < length; index++) {
         let escaped;
-        switch (value.charCodeAt(i)) {
+        switch (value.charCodeAt(index)) {
           case 0:
             escaped = "\\0";
             break;
@@ -5073,25 +5638,41 @@ var require_lib3 = __commonJS({
           default:
             continue;
         }
-        result += value.slice(chunkStart, i) + escaped;
-        chunkStart = i + 1;
+        result += value.slice(chunkStart, index) + escaped;
+        chunkStart = index + 1;
       }
       return result + value.slice(chunkStart) + "'";
     };
+    var quoteByDoubling = (value) => {
+      let quotePosition = value.indexOf("'");
+      if (quotePosition === -1) return `'${value}'`;
+      let result = "'";
+      let chunkStart = 0;
+      while (quotePosition !== -1) {
+        result += value.slice(chunkStart, quotePosition + 1) + "'";
+        chunkStart = quotePosition + 1;
+        quotePosition = value.indexOf("'", chunkStart);
+      }
+      return result + value.slice(chunkStart) + "'";
+    };
+    var quoteString = (value) => {
+      const literal = quoteByDoubling(value);
+      if (!value.includes("\\")) return literal;
+      return `REPLACE(${literal.replace(regex$3.backslash, "\\%")}, '\\%', LEFT('\\%', 1))`;
+    };
+    var escapeText = (value, modeFlags) => (modeFlags & sqlModeFlag.noBackslashEscapes) === 0 ? escapeString(value) : quoteString(value);
+    var regex$2 = { timezone: /([+\-\s])(\d\d):?(\d\d)?/ };
     var pad2 = (value) => value < 10 ? "0" + value : "" + value;
     var pad3 = (value) => value < 10 ? "00" + value : value < 100 ? "0" + value : "" + value;
     var pad4 = (value) => value < 10 ? "000" + value : value < 100 ? "00" + value : value < 1e3 ? "0" + value : "" + value;
-    var convertTimezone = (tz) => {
-      if (tz === "Z")
-        return 0;
-      const timezoneMatch = tz.match(regex.timezone);
-      if (timezoneMatch)
-        return (timezoneMatch[1] === "-" ? -1 : 1) * (Number.parseInt(timezoneMatch[2], 10) + (timezoneMatch[3] ? Number.parseInt(timezoneMatch[3], 10) : 0) / 60) * 60;
-      return false;
+    var convertTimezone = (timezone) => {
+      if (timezone === "Z") return 0;
+      const timezoneMatch = timezone.match(regex$2.timezone);
+      if (!timezoneMatch) return 0;
+      return (timezoneMatch[1] === "-" ? -1 : 1) * (Number.parseInt(timezoneMatch[2], 10) + (timezoneMatch[3] ? Number.parseInt(timezoneMatch[3], 10) : 0) / 60) * 60;
     };
-    var dateToString = (date, timezone) => {
-      if (Number.isNaN(date.getTime()))
-        return "NULL";
+    var writeDate = (date, timezone, modeFlags) => {
+      if (Number.isNaN(date.getTime())) return "NULL";
       let year;
       let month;
       let day;
@@ -5110,8 +5691,7 @@ var require_lib3 = __commonJS({
       } else {
         const timezoneOffsetMinutes = convertTimezone(timezone);
         let time = date.getTime();
-        if (timezoneOffsetMinutes !== false && timezoneOffsetMinutes !== 0)
-          time += timezoneOffsetMinutes * 6e4;
+        if (timezoneOffsetMinutes !== 0) time += timezoneOffsetMinutes * 6e4;
         const adjustedDate = new Date(time);
         year = adjustedDate.getUTCFullYear();
         month = adjustedDate.getUTCMonth() + 1;
@@ -5121,199 +5701,412 @@ var require_lib3 = __commonJS({
         second = adjustedDate.getUTCSeconds();
         millisecond = adjustedDate.getUTCMilliseconds();
       }
-      return escapeString(pad4(year) + "-" + pad2(month) + "-" + pad2(day) + " " + pad2(hour) + ":" + pad2(minute) + ":" + pad2(second) + "." + pad3(millisecond));
+      return escapeText(pad4(year) + "-" + pad2(month) + "-" + pad2(day) + " " + pad2(hour) + ":" + pad2(minute) + ":" + pad2(second) + "." + pad3(millisecond), modeFlags);
     };
-    exports.dateToString = dateToString;
-    var temporalToString = (value, timezone) => {
-      if (typeof value.epochMilliseconds === "number")
-        return (0, exports.dateToString)(new Date(value.epochMilliseconds), timezone || "local");
-      if (value[Symbol.toStringTag] === "Temporal.PlainDateTime")
-        return escapeString(value.toString().replace("T", " "));
-      return escapeString(value.toString());
+    var dateToString = (date, timezone, sqlMode) => writeDate(date, timezone, toModeFlags(sqlMode));
+    var writeTemporal = (value, timezone, modeFlags) => {
+      if (typeof value.epochMilliseconds === "number") return writeDate(new Date(value.epochMilliseconds), timezone || "local", modeFlags);
+      if (value[Symbol.toStringTag] === "Temporal.PlainDateTime") return escapeText(value.toString().replace("T", " "), modeFlags);
+      return escapeText(value.toString(), modeFlags);
     };
-    exports.temporalToString = temporalToString;
+    var temporalToString = (value, timezone, sqlMode) => writeTemporal(value, timezone, toModeFlags(sqlMode));
+    var regex$1 = {
+      backtick: /`/g,
+      dot: /\./g
+    };
     var escapeId = (value, forbidQualified) => {
       if (Array.isArray(value)) {
         const length = value.length;
         let sql = "";
-        for (let i = 0; i < length; i++) {
-          if (i > 0)
-            sql += ", ";
-          sql += (0, exports.escapeId)(value[i], forbidQualified);
+        for (let index = 0; index < length; index++) {
+          if (index > 0) sql += ", ";
+          sql += escapeId(value[index], forbidQualified);
         }
         return sql;
       }
       const identifier = String(value);
-      const hasJsonOperator = !forbidQualified && identifier.indexOf("->") !== -1;
-      if (forbidQualified || hasJsonOperator) {
-        if (identifier.indexOf("`") === -1)
-          return `\`${identifier}\``;
-        return `\`${identifier.replace(regex.backtick, "``")}\``;
-      }
-      if (identifier.indexOf("`") === -1 && identifier.indexOf(".") === -1)
-        return `\`${identifier}\``;
-      return `\`${identifier.replace(regex.backtick, "``").replace(regex.dot, "`.`")}\``;
+      const quoted = identifier.indexOf("`") === -1 ? identifier : identifier.replace(regex$1.backtick, "``");
+      if (forbidQualified || quoted.indexOf(".") === -1 || quoted.indexOf("->") !== -1) return `\`${quoted}\``;
+      return `\`${quoted.replace(regex$1.dot, "`.`")}\``;
     };
-    exports.escapeId = escapeId;
-    var objectToValues = (object, timezone) => {
+    var sqlStringsWritten = 0;
+    var writeAssignments = (object, timezone, modeFlags, omittedKey) => {
       let sql = "";
       if (object instanceof Map) {
         for (const [key, value] of object) {
-          if (typeof value === "function")
-            continue;
-          if (sql.length > 0)
-            sql += ", ";
-          sql += (0, exports.escapeId)(String(key));
+          if (typeof value === "function") continue;
+          if (sql.length > 0) sql += ", ";
+          sql += escapeId(String(key));
           sql += " = ";
-          sql += (0, exports.escape)(value, true, timezone);
+          sql += escapeValue(value, true, timezone, false, modeFlags);
         }
         return sql;
       }
       for (const key in object) {
-        if (!hasOwnProperty.call(object, key))
-          continue;
+        if (key === omittedKey || !hasOwnProperty.call(object, key)) continue;
         const value = object[key];
-        if (typeof value === "function")
-          continue;
-        if (sql.length > 0)
-          sql += ", ";
-        sql += (0, exports.escapeId)(key);
+        if (typeof value === "function") continue;
+        if (sql.length > 0) sql += ", ";
+        sql += escapeId(key);
         sql += " = ";
-        sql += (0, exports.escape)(value, true, timezone);
+        sql += escapeValue(value, true, timezone, false, modeFlags);
       }
       return sql;
     };
-    exports.objectToValues = objectToValues;
-    var bufferToString = (buffer) => `X${escapeString(buffer.toString("hex"))}`;
-    exports.bufferToString = bufferToString;
-    var arrayToList = (array, timezone) => {
+    var rejectNoColumnToSet = () => {
+      throw new TypeError("an object expanded into key = value pairs has no column to set: give it at least one column or skip the query");
+    };
+    var writeNonEmptyAssignments = (object, timezone, modeFlags, omittedKey) => {
+      const sql = writeAssignments(object, timezone, modeFlags, omittedKey);
+      if (sql.length === 0) rejectNoColumnToSet();
+      return sql;
+    };
+    var objectToValues = (object, timezone, sqlMode) => writeAssignments(object, timezone, toModeFlags(sqlMode));
+    var bufferToString = (buffer2) => `X${escapeString(buffer2.toString("hex"))}`;
+    var writeList = (array, timezone, modeFlags) => {
       const length = array.length;
       let sql = "";
-      for (let i = 0; i < length; i++) {
-        if (i > 0)
-          sql += ", ";
-        const value = array[i];
-        if (Array.isArray(value))
-          sql += `(${(0, exports.arrayToList)(value, timezone)})`;
-        else if (value instanceof Set)
-          sql += `(${(0, exports.arrayToList)(Array.from(value), timezone)})`;
-        else
-          sql += (0, exports.escape)(value, true, timezone);
+      for (let index = 0; index < length; index++) {
+        if (index > 0) sql += ", ";
+        const value = array[index];
+        if (Array.isArray(value)) sql += `(${writeList(value, timezone, modeFlags)})`;
+        else if (value instanceof Set) sql += `(${writeList(Array.from(value), timezone, modeFlags)})`;
+        else sql += escapeValue(value, true, timezone, false, modeFlags);
       }
       return sql;
     };
-    exports.arrayToList = arrayToList;
-    var escape = (value, stringifyObjects, timezone) => {
-      if (value === void 0 || value === null)
-        return "NULL";
+    var arrayToList = (array, timezone, sqlMode) => writeList(array, timezone, toModeFlags(sqlMode));
+    var escapeNonDateObject = (value, stringifyObjects, timezone, topLevel, modeFlags) => {
+      if (isTemporal(value)) return writeTemporal(value, timezone, modeFlags);
+      if (Array.isArray(value)) return writeList(value, timezone, modeFlags);
+      if (value instanceof Set) return writeList(Array.from(value), timezone, modeFlags);
+      if (buffer.Buffer.isBuffer(value)) return bufferToString(value);
+      if (value instanceof Uint8Array) return bufferToString(buffer.Buffer.from(value));
+      if (hasSqlString(value)) {
+        sqlStringsWritten = sqlStringsWritten + 1 | 0;
+        return String(value.toSqlString(sqlModeByFlags[modeFlags]));
+      }
+      if (topLevel && isMark(value)) return writeNonEmptyAssignments(value.value, timezone, modeFlags);
+      if ((stringifyObjects === void 0 || stringifyObjects === null) && (isRecord(value) || value instanceof Map)) return writeNonEmptyAssignments(value, timezone, modeFlags);
+      return escapeText(String(value), modeFlags);
+    };
+    var escapeValue = (value, stringifyObjects, timezone, topLevel, modeFlags) => {
+      if (value === void 0 || value === null) return "NULL";
       switch (typeof value) {
         case "boolean":
           return value ? "true" : "false";
         case "number":
         case "bigint":
           return value + "";
-        case "object": {
-          if (isDate(value))
-            return (0, exports.dateToString)(value, timezone || "local");
-          if (isTemporal(value))
-            return (0, exports.temporalToString)(value, timezone);
-          if (Array.isArray(value))
-            return (0, exports.arrayToList)(value, timezone);
-          if (value instanceof Set)
-            return (0, exports.arrayToList)(Array.from(value), timezone);
-          if (buffer_1.Buffer.isBuffer(value))
-            return (0, exports.bufferToString)(value);
-          if (value instanceof Uint8Array)
-            return (0, exports.bufferToString)(buffer_1.Buffer.from(value));
-          if (hasSqlString(value))
-            return String(value.toSqlString());
-          if (!(stringifyObjects === void 0 || stringifyObjects === null))
-            return escapeString(String(value));
-          if (isRecord(value) || value instanceof Map)
-            return (0, exports.objectToValues)(value, timezone);
-          return escapeString(String(value));
-        }
+        case "object":
+          return isDate(value) ? writeDate(value, timezone || "local", modeFlags) : escapeNonDateObject(value, stringifyObjects, timezone, topLevel, modeFlags);
         case "string":
-          return escapeString(value);
+          return escapeText(value, modeFlags);
         default:
-          return escapeString(String(value));
+          return escapeText(String(value), modeFlags);
       }
     };
-    exports.escape = escape;
-    var format = (sql, values, stringifyObjects, timezone) => {
-      if (values === void 0 || values === null)
-        return sql;
-      const valuesArray = Array.isArray(values) ? values : [values];
-      const length = valuesArray.length;
-      let setIndex = -2;
-      let nextSetIndex = -1;
-      let result = "";
-      let chunkIndex = 0;
-      let valuesIndex = 0;
-      let placeholderPosition = findNextPlaceholder(sql, 0);
-      while (valuesIndex < length && placeholderPosition !== -1) {
-        let placeholderEnd = placeholderPosition + 1;
-        let escapedValue;
-        while (sql.charCodeAt(placeholderEnd) === 63)
-          placeholderEnd++;
-        const placeholderLength = placeholderEnd - placeholderPosition;
-        const currentValue = valuesArray[valuesIndex];
-        if (placeholderLength > 2) {
-          placeholderPosition = findNextPlaceholder(sql, placeholderEnd);
+    var escape = (value, stringifyObjects, timezone, sqlMode) => escapeValue(value, stringifyObjects, timezone, true, toModeFlags(sqlMode));
+    var findNextPlaceholder = (sql, start, modeFlags) => {
+      const sqlLength = sql.length;
+      for (let position = start; position < sqlLength; position++) {
+        const code = sql.charCodeAt(position);
+        if (code === charCode.questionMark) return position;
+        if (code < 128 && MAY_OPEN_QUOTE_OR_COMMENT[code]) {
+          const contextEnd = skipSqlContext(sql, position, modeFlags);
+          if (contextEnd !== -1) position = contextEnd - 1;
+        }
+      }
+      return -1;
+    };
+    var rejectAmbiguousStringsAfter = (sql, placeholderPosition, modeFlags) => {
+      let position = placeholderPosition;
+      while (position !== -1) position = findNextPlaceholder(sql, position + 1, modeFlags);
+    };
+    var lastCodeOf = (text, fallback) => text.length > 0 ? text.charCodeAt(text.length - 1) : fallback;
+    var joinsComment = (secondBefore, before, after, secondAfter) => opensBlockComment(before, after) || formsDashComment(secondBefore, before, after) || formsDashComment(before, after, secondAfter);
+    var rejectJoinedComment = (placeholderPosition) => {
+      throw new TypeError(`argument sql has a placeholder at position ${placeholderPosition} whose value forms /* or -- with the characters around it, which starts a comment: separate the placeholder from those characters with a space or parentheses`);
+    };
+    var closesOwnComment = (text, modeFlags) => {
+      const length = text.length;
+      for (let position = 0; position < length; position++) {
+        const code = text.charCodeAt(position);
+        if (code >= 128 || !MAY_OPEN_QUOTE_OR_COMMENT[code]) continue;
+        if (opensBlockComment(code, text.charCodeAt(position + 1))) {
+          const commentEnd = text.indexOf("*/", position + 2);
+          if (commentEnd === -1) return false;
+          if (commentEnd + 2 === length) return true;
+          position = commentEnd + 1;
           continue;
         }
-        if (placeholderLength === 2)
-          escapedValue = (0, exports.escapeId)(currentValue);
-        else if (typeof currentValue === "number" || typeof currentValue === "bigint")
-          escapedValue = `${currentValue}`;
-        else if (typeof currentValue === "object" && currentValue !== null && !stringifyObjects) {
-          const expandable = !(Array.isArray(currentValue) || currentValue instanceof Uint8Array || currentValue instanceof Date || hasSqlString(currentValue) || isDate(currentValue)) && (isRecord(currentValue) || currentValue instanceof Map);
-          if (expandable) {
-            let previous = placeholderPosition - 1;
-            while (previous >= chunkIndex && isWhitespace(sql.charCodeAt(previous)))
-              previous--;
-            const previousChar = previous >= chunkIndex ? toLower(sql.charCodeAt(previous)) : 0;
-            if ((previousChar < 97 || previousChar > 122) && previousChar !== charCode.comma)
-              escapedValue = (0, exports.escape)(currentValue, true, timezone);
-            else {
-              if (setIndex === -2) {
-                setIndex = findSetKeyword(sql);
-                nextSetIndex = setIndex === -1 ? -1 : findSetKeyword(sql, setIndex);
-              }
-              while (nextSetIndex !== -1 && nextSetIndex <= placeholderPosition) {
-                setIndex = nextSetIndex;
-                nextSetIndex = findSetKeyword(sql, nextSetIndex);
-              }
-              if (setIndex !== -1 && setIndex <= placeholderPosition && isInSetAssignmentList(sql, setIndex, placeholderPosition))
-                escapedValue = (0, exports.objectToValues)(currentValue, timezone);
-              else
-                escapedValue = (0, exports.escape)(currentValue, true, timezone);
-            }
-          } else
-            escapedValue = (0, exports.escape)(currentValue, true, timezone);
-        } else
-          escapedValue = (0, exports.escape)(currentValue, stringifyObjects, timezone);
-        result += sql.slice(chunkIndex, placeholderPosition);
-        result += escapedValue;
-        chunkIndex = placeholderEnd;
-        valuesIndex++;
-        placeholderPosition = findNextPlaceholder(sql, placeholderEnd);
+        const contextEnd = skipSqlContext(text, position, modeFlags | scanFlag.reportAmbiguousQuote);
+        if (contextEnd < -1) return false;
+        if (contextEnd !== -1) position = contextEnd - 1;
       }
-      if (chunkIndex === 0)
-        return sql;
-      if (chunkIndex < sql.length)
-        return result + sql.slice(chunkIndex);
-      return result;
+      return false;
     };
-    exports.format = format;
-    var raw = (sql) => {
-      if (typeof sql !== "string")
-        throw new TypeError("argument sql must be a string");
-      return {
-        toSqlString: () => sql
+    var createJoinedCommentTest = (sql, modeFlags, firstExecutableCommentOpener) => {
+      let scanPosition = 0;
+      let blockCommentEnd = -1;
+      let commentReader;
+      const closesCommentBefore = (placeholderPosition) => {
+        for (; scanPosition < placeholderPosition; scanPosition++) {
+          const code = sql.charCodeAt(scanPosition);
+          if (code >= 128 || !MAY_OPEN_QUOTE_OR_COMMENT[code]) continue;
+          const contextEnd = skipSqlContext(sql, scanPosition, modeFlags);
+          if (contextEnd === -1) continue;
+          if (code === charCode.slash) blockCommentEnd = contextEnd;
+          scanPosition = contextEnd - 1;
+        }
+        if (blockCommentEnd === placeholderPosition) return true;
+        if (firstExecutableCommentOpener === -1) return false;
+        if (commentReader === void 0) commentReader = createCommentReader(sql, modeFlags, firstExecutableCommentOpener);
+        return locateInComments(commentReader, placeholderPosition) === executableCommentLocation.afterEnd;
+      };
+      return (placeholderPosition, placeholderEnd, text, secondBefore) => {
+        const before = sql.charCodeAt(placeholderPosition - 1);
+        const next = sql.charCodeAt(placeholderEnd);
+        const afterNext = sql.charCodeAt(placeholderEnd + 1);
+        const length = text.length;
+        const first = length > 0 ? text.charCodeAt(0) : next;
+        const second = length > 1 ? text.charCodeAt(1) : length === 1 ? next : afterNext;
+        if (joinsComment(secondBefore, before, first, second) && !(closesBlockComment(secondBefore, before) && closesCommentBefore(placeholderPosition))) return true;
+        if (length === 0) return false;
+        const last = text.charCodeAt(length - 1);
+        const beforeLast = length > 1 ? text.charCodeAt(length - 2) : before;
+        return joinsComment(beforeLast, last, next, afterNext) && !(closesBlockComment(beforeLast, last) && closesOwnComment(text, modeFlags));
       };
     };
+    var SET_CLAUSE_TERMINATORS_BY_FIRST = {};
+    var SET_CLAUSE_TERMINATORS = [
+      "where",
+      "order",
+      "group",
+      "having",
+      "limit",
+      "union",
+      "returning",
+      "into",
+      "for",
+      "lock",
+      "offset",
+      "window",
+      "procedure",
+      "on"
+    ];
+    var LEFT_SET_LIST = -1;
+    for (const word of SET_CLAUSE_TERMINATORS) {
+      const first = word.charCodeAt(0);
+      const bucket = SET_CLAUSE_TERMINATORS_BY_FIRST[first];
+      if (bucket) bucket.push(word);
+      else SET_CLAUSE_TERMINATORS_BY_FIRST[first] = [word];
+    }
+    var createSetListReader = (setEnd) => ({
+      setEnd,
+      position: setEnd,
+      depth: 0,
+      sawContent: false,
+      lastWasComma: false
+    });
+    var leaveSetList = (list) => {
+      list.position = LEFT_SET_LIST;
+      return false;
+    };
+    var isInSetAssignmentList = (sql, list, placeholderPosition, modeFlags) => {
+      if (list.position === LEFT_SET_LIST) return false;
+      const length = sql.length;
+      let position = list.position;
+      let depth = list.depth;
+      let sawContent = list.sawContent;
+      let lastWasComma = list.lastWasComma;
+      while (position < placeholderPosition) {
+        const code = sql.charCodeAt(position);
+        if (isWhitespace(code)) {
+          position++;
+          continue;
+        }
+        sawContent = true;
+        lastWasComma = false;
+        if (code < 128 && MAY_OPEN_QUOTE_OR_COMMENT[code]) {
+          const contextEnd = skipSqlContext(sql, position, modeFlags);
+          if (contextEnd !== -1) {
+            position = contextEnd;
+            continue;
+          }
+        }
+        if (isWordCharacter(code)) {
+          if (depth === 0 && !isDigit(code)) {
+            const bucket = SET_CLAUSE_TERMINATORS_BY_FIRST[toLower(code)];
+            if (bucket) {
+              for (const terminator of bucket) if (matchesWord(sql, position, terminator, length)) return leaveSetList(list);
+            }
+          }
+          do
+            position++;
+          while (position < placeholderPosition && isWordCharacter(sql.charCodeAt(position)));
+          continue;
+        }
+        if (code === charCode.openParenthesis) depth++;
+        if (code === charCode.closeParenthesis && --depth < 0) return leaveSetList(list);
+        if (depth === 0) {
+          if (code === charCode.semicolon) return leaveSetList(list);
+          lastWasComma = code === charCode.comma;
+        }
+        position++;
+      }
+      list.position = position;
+      list.depth = depth;
+      list.sawContent = sawContent;
+      list.lastWasComma = lastWasComma;
+      return depth === 0 && (!sawContent || lastWasComma);
+    };
+    var findSetKeyword = (sql, startFrom, modeFlags) => {
+      const length = sql.length;
+      for (let position = startFrom; position < length; position++) {
+        const code = sql.charCodeAt(position);
+        if (code < 128 && MAY_OPEN_QUOTE_OR_COMMENT[code]) {
+          const contextEnd = skipSqlContext(sql, position, modeFlags);
+          if (contextEnd < -1) return contextEnd;
+          if (contextEnd !== -1) {
+            position = contextEnd - 1;
+            continue;
+          }
+        }
+        const lower = toLower(code);
+        if (lower === 115 && matchesWord(sql, position, "set", length)) return position + 3;
+        if (lower === 107 && matchesWord(sql, position, "key", length)) {
+          let cursor = position + 3;
+          while (cursor < length && isWhitespace(sql.charCodeAt(cursor))) cursor++;
+          if (matchesWord(sql, cursor, "update", length)) return cursor + 6;
+        }
+      }
+      return -1;
+    };
+    var followsLetterOrComma = (sql, chunkIndex, placeholderPosition) => {
+      let previous = placeholderPosition - 1;
+      while (previous >= chunkIndex && isWhitespace(sql.charCodeAt(previous))) previous--;
+      const previousCode = previous >= chunkIndex ? sql.charCodeAt(previous) : 0;
+      return isAsciiLetter(previousCode) || previousCode === charCode.comma;
+    };
+    var createSetAssignmentTest = (sql, modeFlags) => {
+      const searchFlags = modeFlags | scanFlag.reportAmbiguousQuote;
+      let setIndex = -2;
+      let nextSetIndex = -1;
+      let list;
+      return (chunkIndex, placeholderPosition, rejectsQuoteAheadOutsideList) => {
+        if (!followsLetterOrComma(sql, chunkIndex, placeholderPosition)) return false;
+        if (setIndex === -2) {
+          setIndex = findSetKeyword(sql, 0, searchFlags);
+          nextSetIndex = setIndex < 0 ? -1 : findSetKeyword(sql, setIndex, searchFlags);
+        }
+        while (nextSetIndex >= 0 && nextSetIndex <= placeholderPosition) {
+          setIndex = nextSetIndex;
+          nextSetIndex = findSetKeyword(sql, nextSetIndex, searchFlags);
+        }
+        if (rejectsQuoteAheadOutsideList) {
+          if (setIndex < -1) rejectAmbiguousQuote(~setIndex);
+          if (nextSetIndex < -1) rejectAmbiguousQuote(~nextSetIndex);
+        }
+        if (setIndex < 0 || setIndex > placeholderPosition) return false;
+        if (list === void 0 || list.setEnd !== setIndex) list = createSetListReader(setIndex);
+        if (!isInSetAssignmentList(sql, list, placeholderPosition, modeFlags)) return false;
+        if (nextSetIndex < -1) rejectAmbiguousQuote(~nextSetIndex);
+        return true;
+      };
+    };
+    var regex = { setOrKeyUpdate: /\b(?:set|key\s+update)\b/i };
+    var format = (sql, values, stringifyObjects, timezone, sqlMode) => {
+      if (values === void 0 || values === null) return sql;
+      const valuesArray = Array.isArray(values) ? values : [values];
+      const length = valuesArray.length;
+      if (length === 0) return sql;
+      const modeFlags = toModeFlags(sqlMode);
+      const firstExecutableCommentOpener = indexOfExecutableCommentOpener(sql, 0);
+      let commentReader = firstExecutableCommentOpener === -1 ? void 0 : createCommentReader(sql, modeFlags, firstExecutableCommentOpener);
+      let isSetAssignment;
+      let isJoinedComment;
+      let firstPossibleKeyword = -2;
+      let result = "";
+      let previousText = "";
+      let previousPosition = 0;
+      let chunkIndex = 0;
+      let valuesIndex = 0;
+      let placeholderPosition = findNextPlaceholder(sql, 0, modeFlags);
+      while (valuesIndex < length && placeholderPosition !== -1) {
+        let placeholderEnd = placeholderPosition + 1;
+        while (sql.charCodeAt(placeholderEnd) === charCode.questionMark) placeholderEnd++;
+        const placeholderLength = placeholderEnd - placeholderPosition;
+        if (placeholderLength > 2) {
+          placeholderPosition = findNextPlaceholder(sql, placeholderEnd, modeFlags);
+          continue;
+        }
+        const currentValue = valuesArray[valuesIndex];
+        const sqlStringsBefore = sqlStringsWritten;
+        let escapedValue;
+        if (placeholderLength === 2) escapedValue = escapeId(currentValue);
+        else if (typeof currentValue === "number" || typeof currentValue === "bigint") escapedValue = `${currentValue}`;
+        else if (typeof currentValue !== "object" || currentValue === null || stringifyObjects) escapedValue = escapeValue(currentValue, stringifyObjects, timezone, true, modeFlags);
+        else if (!isExpandable(currentValue)) {
+          if (isDate(currentValue)) {
+            if (followsLetterOrComma(sql, chunkIndex, placeholderPosition)) {
+              if (firstPossibleKeyword === -2) firstPossibleKeyword = sql.search(regex.setOrKeyUpdate);
+              if (firstPossibleKeyword !== -1 && firstPossibleKeyword < placeholderPosition) {
+                if (isSetAssignment === void 0) isSetAssignment = createSetAssignmentTest(sql, modeFlags);
+                if (isSetAssignment(chunkIndex, placeholderPosition, false)) rejectNoColumnToSet();
+              }
+            }
+            escapedValue = writeDate(currentValue, timezone || "local", modeFlags);
+          } else escapedValue = escapeNonDateObject(currentValue, true, timezone, false, modeFlags);
+        } else if (!isMark(currentValue)) {
+          if (isSetAssignment === void 0) isSetAssignment = createSetAssignmentTest(sql, modeFlags);
+          escapedValue = isSetAssignment(chunkIndex, placeholderPosition, true) ? writeNonEmptyAssignments(currentValue, timezone, modeFlags) : escapeValue(currentValue, true, timezone, false, modeFlags);
+        } else if (isTemporal(currentValue)) {
+          const mark = currentValue;
+          if (isSetAssignment === void 0) isSetAssignment = createSetAssignmentTest(sql, modeFlags);
+          escapedValue = isSetAssignment(chunkIndex, placeholderPosition, true) ? writeNonEmptyAssignments(mark, timezone, modeFlags, "value") : escapeValue(currentValue, true, timezone, false, modeFlags);
+        } else escapedValue = writeNonEmptyAssignments(currentValue.value, timezone, modeFlags);
+        if (commentReader !== void 0) {
+          const location = locateInComments(commentReader, placeholderPosition);
+          if (location === executableCommentLocation.inside) rejectCommentDelimiter(sql, placeholderPosition, placeholderEnd, escapedValue);
+          else if (location === executableCommentLocation.noneAhead) commentReader = void 0;
+        }
+        if (escapedValue.length === 0 || sqlStringsWritten !== sqlStringsBefore) {
+          if (isJoinedComment === void 0) isJoinedComment = createJoinedCommentTest(sql, modeFlags, firstExecutableCommentOpener);
+          if (isJoinedComment(placeholderPosition, placeholderEnd, escapedValue, placeholderPosition - 1 > chunkIndex ? sql.charCodeAt(placeholderPosition - 2) : lastCodeOf(previousText, sql.charCodeAt(previousPosition - 1)))) rejectJoinedComment(placeholderPosition);
+        }
+        result += sql.slice(chunkIndex, placeholderPosition);
+        result += escapedValue;
+        previousText = escapedValue;
+        previousPosition = placeholderPosition;
+        chunkIndex = placeholderEnd;
+        valuesIndex++;
+        placeholderPosition = findNextPlaceholder(sql, placeholderEnd, modeFlags);
+      }
+      if (valuesIndex < length && commentReader !== void 0) {
+        const maskedSql = maskOverlappingSlashes(sql, modeFlags, firstExecutableCommentOpener);
+        if (maskedSql !== sql) rejectSwallowedPlaceholder(maskedSql, chunkIndex, modeFlags, commentReader);
+        rejectExposedPlaceholder(sql, modeFlags, firstExecutableCommentOpener, chunkIndex);
+        if ((modeFlags & sqlModeFlag.noBackslashEscapes) !== 0) rejectPlaceholderPastAmbiguousQuotes(commentReader, firstExecutableCommentOpener, chunkIndex);
+      }
+      if ((modeFlags & sqlModeFlag.noBackslashEscapes) !== 0) rejectAmbiguousStringsAfter(sql, placeholderPosition, modeFlags);
+      if (chunkIndex === 0) return sql;
+      if (chunkIndex < sql.length) return result + sql.slice(chunkIndex);
+      return result;
+    };
+    exports.EXPAND_SYMBOL = EXPAND_SYMBOL;
+    exports.arrayToList = arrayToList;
+    exports.bufferToString = bufferToString;
+    exports.dateToString = dateToString;
+    exports.escape = escape;
+    exports.escapeId = escapeId;
+    exports.expand = expand;
+    exports.format = format;
+    exports.isExpand = isExpand;
+    exports.objectToValues = objectToValues;
     exports.raw = raw;
+    exports.temporalToString = temporalToString;
+    exports.toPositional = toPositional;
   }
 });
 
@@ -5572,11 +6365,26 @@ var require_lib4 = __commonJS({
   }
 });
 
-// ../../node_modules/.pnpm/mysql2@3.24.6_@types+node@22.10.2/node_modules/mysql2/lib/parsers/parser_cache.js
+// ../../node_modules/.pnpm/mysql2@3.26.1_@types+node@22.10.2/node_modules/mysql2/lib/parsers/effective_type_cast.js
+var require_effective_type_cast = __commonJS({
+  "../../node_modules/.pnpm/mysql2@3.26.1_@types+node@22.10.2/node_modules/mysql2/lib/parsers/effective_type_cast.js"(exports, module) {
+    "use strict";
+    function effectiveTypeCast(options, config) {
+      if (typeof config.typeCast === "function" && typeof options.typeCast !== "function") {
+        return config.typeCast;
+      }
+      return options.typeCast;
+    }
+    module.exports = effectiveTypeCast;
+  }
+});
+
+// ../../node_modules/.pnpm/mysql2@3.26.1_@types+node@22.10.2/node_modules/mysql2/lib/parsers/parser_cache.js
 var require_parser_cache = __commonJS({
-  "../../node_modules/.pnpm/mysql2@3.24.6_@types+node@22.10.2/node_modules/mysql2/lib/parsers/parser_cache.js"(exports, module) {
+  "../../node_modules/.pnpm/mysql2@3.26.1_@types+node@22.10.2/node_modules/mysql2/lib/parsers/parser_cache.js"(exports, module) {
     "use strict";
     var { createLRU } = require_lib4();
+    var effectiveTypeCast = require_effective_type_cast();
     var parserCache = createLRU({
       max: 15e3
     });
@@ -5605,7 +6413,7 @@ var require_parser_cache = __commonJS({
       return Boolean(nestTables);
     }
     function optionBits(type, options, config, nestTables, dateStrings) {
-      return (type === "binary" ? 1 : 0) | (options.rowsAsArray ? 2 : 0) | (options.supportBigNumbers || config.supportBigNumbers ? 4 : 0) | (options.bigNumberStrings || config.bigNumberStrings ? 8 : 0) | typeCastKind(options.typeCast) << 4 | (options.decimalNumbers ? 64 : 0) | (config.jsonStrings ? 128 : 0) | (nestTables === true ? 256 : 0) | (typeof nestTables === "string" ? 512 : 0) | (dateStrings === true ? 1024 : 0) | (Array.isArray(dateStrings) ? 2048 : 0);
+      return (type === "binary" ? 1 : 0) | (options.rowsAsArray ? 2 : 0) | (options.supportBigNumbers || config.supportBigNumbers ? 4 : 0) | (options.bigNumberStrings || config.bigNumberStrings ? 8 : 0) | typeCastKind(options.typeCast) << 4 | (options.decimalNumbers ? 64 : 0) | (options.jsonStrings ? 128 : 0) | (nestTables === true ? 256 : 0) | (typeof nestTables === "string" ? 512 : 0) | (dateStrings === true ? 1024 : 0) | (Array.isArray(dateStrings) ? 2048 : 0);
     }
     function mixNumber(hash, value) {
       return Math.imul(hash ^ (value | 0), 2654435761) | 0;
@@ -5728,6 +6536,7 @@ var require_parser_cache = __commonJS({
       }
     };
     function getParser(type, fields, options, config, compiler) {
+      options.typeCast = effectiveTypeCast(options, config);
       const hash = hashKey(type, fields, options, config);
       let entries = parserCache.get(hash);
       if (entries !== void 0) {
@@ -5761,9 +6570,24 @@ var require_parser_cache = __commonJS({
   }
 });
 
-// ../../node_modules/.pnpm/mysql2@3.24.6_@types+node@22.10.2/node_modules/mysql2/lib/ring_queue.js
+// ../../node_modules/.pnpm/mysql2@3.26.1_@types+node@22.10.2/node_modules/mysql2/lib/sql_mode.js
+var require_sql_mode = __commonJS({
+  "../../node_modules/.pnpm/mysql2@3.26.1_@types+node@22.10.2/node_modules/mysql2/lib/sql_mode.js"(exports, module) {
+    "use strict";
+    var NO_BACKSLASH_ESCAPES = Object.freeze({ noBackslashEscapes: true });
+    var BACKSLASH_ESCAPES = Object.freeze({ noBackslashEscapes: false });
+    var configuredSqlMode = (config) => config.noBackslashEscapes ? NO_BACKSLASH_ESCAPES : BACKSLASH_ESCAPES;
+    module.exports = {
+      NO_BACKSLASH_ESCAPES,
+      BACKSLASH_ESCAPES,
+      configuredSqlMode
+    };
+  }
+});
+
+// ../../node_modules/.pnpm/mysql2@3.26.1_@types+node@22.10.2/node_modules/mysql2/lib/ring_queue.js
 var require_ring_queue = __commonJS({
-  "../../node_modules/.pnpm/mysql2@3.24.6_@types+node@22.10.2/node_modules/mysql2/lib/ring_queue.js"(exports, module) {
+  "../../node_modules/.pnpm/mysql2@3.26.1_@types+node@22.10.2/node_modules/mysql2/lib/ring_queue.js"(exports, module) {
     "use strict";
     var MIN_SHRINK_TAIL = 1e4;
     var RingQueue = class {
@@ -6024,9 +6848,9 @@ var require_ring_queue = __commonJS({
   }
 });
 
-// ../../node_modules/.pnpm/mysql2@3.24.6_@types+node@22.10.2/node_modules/mysql2/lib/constants/errors.js
+// ../../node_modules/.pnpm/mysql2@3.26.1_@types+node@22.10.2/node_modules/mysql2/lib/constants/errors.js
 var require_errors = __commonJS({
-  "../../node_modules/.pnpm/mysql2@3.24.6_@types+node@22.10.2/node_modules/mysql2/lib/constants/errors.js"(exports) {
+  "../../node_modules/.pnpm/mysql2@3.26.1_@types+node@22.10.2/node_modules/mysql2/lib/constants/errors.js"(exports) {
     "use strict";
     exports.EE_CANTCREATEFILE = 1;
     exports.EE_READ = 2;
@@ -14739,9 +15563,9 @@ var require_lib5 = __commonJS({
   }
 });
 
-// ../../node_modules/.pnpm/mysql2@3.24.6_@types+node@22.10.2/node_modules/mysql2/lib/parsers/string.js
+// ../../node_modules/.pnpm/mysql2@3.26.1_@types+node@22.10.2/node_modules/mysql2/lib/parsers/string.js
 var require_string = __commonJS({
-  "../../node_modules/.pnpm/mysql2@3.24.6_@types+node@22.10.2/node_modules/mysql2/lib/parsers/string.js"(exports) {
+  "../../node_modules/.pnpm/mysql2@3.26.1_@types+node@22.10.2/node_modules/mysql2/lib/parsers/string.js"(exports) {
     "use strict";
     var Iconv = require_lib5();
     var { createLRU } = require_lib4();
@@ -14909,9 +15733,9 @@ var require_string = __commonJS({
   }
 });
 
-// ../../node_modules/.pnpm/mysql2@3.24.6_@types+node@22.10.2/node_modules/mysql2/lib/constants/types.js
+// ../../node_modules/.pnpm/mysql2@3.26.1_@types+node@22.10.2/node_modules/mysql2/lib/constants/types.js
 var require_types = __commonJS({
-  "../../node_modules/.pnpm/mysql2@3.24.6_@types+node@22.10.2/node_modules/mysql2/lib/constants/types.js"(exports, module) {
+  "../../node_modules/.pnpm/mysql2@3.26.1_@types+node@22.10.2/node_modules/mysql2/lib/constants/types.js"(exports, module) {
     "use strict";
     module.exports = {
       0: "DECIMAL",
@@ -15003,9 +15827,9 @@ var require_types = __commonJS({
   }
 });
 
-// ../../node_modules/.pnpm/mysql2@3.24.6_@types+node@22.10.2/node_modules/mysql2/lib/helpers.js
+// ../../node_modules/.pnpm/mysql2@3.26.1_@types+node@22.10.2/node_modules/mysql2/lib/helpers.js
 var require_helpers = __commonJS({
-  "../../node_modules/.pnpm/mysql2@3.24.6_@types+node@22.10.2/node_modules/mysql2/lib/helpers.js"(exports) {
+  "../../node_modules/.pnpm/mysql2@3.26.1_@types+node@22.10.2/node_modules/mysql2/lib/helpers.js"(exports) {
     "use strict";
     function srcEscape(str) {
       return JSON.stringify({
@@ -15063,9 +15887,9 @@ ${msg}:
   }
 });
 
-// ../../node_modules/.pnpm/mysql2@3.24.6_@types+node@22.10.2/node_modules/mysql2/lib/parsers/local_date.js
+// ../../node_modules/.pnpm/mysql2@3.26.1_@types+node@22.10.2/node_modules/mysql2/lib/parsers/local_date.js
 var require_local_date = __commonJS({
-  "../../node_modules/.pnpm/mysql2@3.24.6_@types+node@22.10.2/node_modules/mysql2/lib/parsers/local_date.js"(exports, module) {
+  "../../node_modules/.pnpm/mysql2@3.26.1_@types+node@22.10.2/node_modules/mysql2/lib/parsers/local_date.js"(exports, module) {
     "use strict";
     var Types = require_types();
     var helpers = require_helpers();
@@ -15178,9 +16002,9 @@ var require_local_date = __commonJS({
   }
 });
 
-// ../../node_modules/.pnpm/mysql2@3.24.6_@types+node@22.10.2/node_modules/mysql2/lib/packets/packet.js
+// ../../node_modules/.pnpm/mysql2@3.26.1_@types+node@22.10.2/node_modules/mysql2/lib/packets/packet.js
 var require_packet = __commonJS({
-  "../../node_modules/.pnpm/mysql2@3.24.6_@types+node@22.10.2/node_modules/mysql2/lib/packets/packet.js"(exports, module) {
+  "../../node_modules/.pnpm/mysql2@3.26.1_@types+node@22.10.2/node_modules/mysql2/lib/packets/packet.js"(exports, module) {
     "use strict";
     var ErrorCodeToName = require_errors();
     var NativeBuffer = __require("buffer").Buffer;
@@ -15189,6 +16013,15 @@ var require_packet = __commonJS({
     var { localDate } = require_local_date();
     var Types = require_types();
     var ZERO_DATE = "0000-00-00";
+    function lengthCodedNumberSize(firstByte) {
+      if (firstByte < 252) {
+        return 1;
+      }
+      if (firstByte === 252) {
+        return 3;
+      }
+      return firstByte === 253 ? 4 : 9;
+    }
     var pad = "000000000000";
     function leftPad(num, value) {
       const s = value.toString();
@@ -15196,6 +16029,17 @@ var require_packet = __commonJS({
         return s;
       }
       return (pad + s).slice(-num);
+    }
+    var withoutTrailingZeros = (digits) => {
+      let end = digits.length;
+      while (end > 0 && digits[end - 1] === "0") {
+        end--;
+      }
+      return digits.slice(0, end);
+    };
+    var TWO_DIGITS = Array.from({ length: 100 }, (_, i) => leftPad(2, i));
+    function twoDigits(value) {
+      return value < 100 ? TWO_DIGITS[value] : String(value);
     }
     var minus = "-".charCodeAt(0);
     var plus = "+".charCodeAt(0);
@@ -15306,14 +16150,20 @@ var require_packet = __commonJS({
       readInt64String() {
         const word0 = this.readInt32();
         const word1 = this.readInt32();
-        const res = new Long(word0, word1, true);
-        return res.toString();
+        const resNumber = word0 + 4294967296 * word1;
+        if (Number.isSafeInteger(resNumber)) {
+          return String(resNumber);
+        }
+        return new Long(word0, word1, true).toString();
       }
       readSInt64String() {
         const word0 = this.readInt32();
         const word1 = this.readInt32();
-        const res = new Long(word0, word1, false);
-        return res.toString();
+        const resNumber = word0 + 4294967296 * (word1 | 0);
+        if (Number.isSafeInteger(resNumber)) {
+          return String(resNumber);
+        }
+        return new Long(word0, word1, false).toString();
       }
       readInt64() {
         const word0 = this.readInt32();
@@ -15341,6 +16191,16 @@ var require_packet = __commonJS({
       }
       eofWarningCount() {
         return this.buffer.readInt16LE(this.offset + 1);
+      }
+      okStatusFlags() {
+        let position = this.offset + 1;
+        for (let field = 0; field < 2 && position < this.end; field++) {
+          position += lengthCodedNumberSize(this.buffer[position]);
+        }
+        if (position + 2 > this.end) {
+          return void 0;
+        }
+        return this.buffer.readUInt16LE(position);
       }
       readLengthCodedNumber(bigNumberStrings, signed) {
         const byte1 = this.buffer[this.offset++];
@@ -15459,17 +16319,13 @@ var require_packet = __commonJS({
           y = this.readInt16();
           m = this.readInt8();
           d = this.readInt8();
-          str = [leftPad(4, y), leftPad(2, m), leftPad(2, d)].join("-");
+          str = `${leftPad(4, y)}-${twoDigits(m)}-${twoDigits(d)}`;
         }
         if (length > 6) {
           H = this.readInt8();
           M = this.readInt8();
           S = this.readInt8();
-          str += `${timeSep || " "}${[
-            leftPad(2, H),
-            leftPad(2, M),
-            leftPad(2, S)
-          ].join(":")}`;
+          str += `${timeSep || " "}${twoDigits(H)}:${twoDigits(M)}:${twoDigits(S)}`;
         } else if (columnType === Types.DATETIME || columnType === Types.TIMESTAMP) {
           str += " 00:00:00";
         }
@@ -15483,14 +16339,16 @@ var require_packet = __commonJS({
             }
           }
           str += ms;
+        } else if (decimals > 0 && decimals <= 6 && (columnType === Types.DATETIME || columnType === Types.TIMESTAMP)) {
+          str += `.${"0".repeat(decimals)}`;
         }
         return str;
       }
       // TIME - value as a string, Can be negative
-      readTimeString(convertTtoMs) {
+      readTimeString(convertTtoMs, decimals) {
         const length = this.readInt8();
         if (length === 0) {
-          return "00:00:00";
+          return decimals > 0 && decimals <= 6 ? `00:00:00.${"0".repeat(decimals)}` : "00:00:00";
         }
         const sign = this.readInt8() ? -1 : 1;
         let d = 0;
@@ -15515,7 +16373,13 @@ var require_packet = __commonJS({
           ms *= sign;
           return ms;
         }
-        return (sign === -1 ? "-" : "") + [leftPad(2, d * 24 + H), leftPad(2, M), leftPad(2, S)].join(":") + (ms ? `.${leftPad(6, ms)}`.replace(/0+$/, "") : "");
+        let fraction = "";
+        if (decimals > 0 && decimals <= 6) {
+          fraction = `.${leftPad(6, ms).substring(0, decimals)}`;
+        } else if (ms) {
+          fraction = `.${withoutTrailingZeros(leftPad(6, ms))}`;
+        }
+        return (sign === -1 ? "-" : "") + `${twoDigits(d * 24 + H)}:${twoDigits(M)}:${twoDigits(S)}` + fraction;
       }
       readLengthCodedString(encoding) {
         const len = this.readLengthCodedNumber();
@@ -15895,6 +16759,9 @@ var require_packet = __commonJS({
             }
           }
         }
+        if (result > Number.MAX_SAFE_INTEGER) {
+          return Number.parseFloat(this.buffer.toString("utf8", end - len, end));
+        }
         return result / factor;
       }
       parseLengthCodedIntNoBigCheck() {
@@ -16148,9 +17015,9 @@ var require_packet = __commonJS({
   }
 });
 
-// ../../node_modules/.pnpm/mysql2@3.24.6_@types+node@22.10.2/node_modules/mysql2/lib/packet_parser.js
+// ../../node_modules/.pnpm/mysql2@3.26.1_@types+node@22.10.2/node_modules/mysql2/lib/packet_parser.js
 var require_packet_parser = __commonJS({
-  "../../node_modules/.pnpm/mysql2@3.24.6_@types+node@22.10.2/node_modules/mysql2/lib/packet_parser.js"(exports, module) {
+  "../../node_modules/.pnpm/mysql2@3.26.1_@types+node@22.10.2/node_modules/mysql2/lib/packet_parser.js"(exports, module) {
     "use strict";
     var Packet = require_packet();
     var MAX_PACKET_LENGTH = 16777215;
@@ -16197,6 +17064,9 @@ var require_packet_parser = __commonJS({
         const packet = new Packet(this.firstPacketSequenceId, body, 0, body.length);
         packet.numPackets = numPackets;
         this.onPacket(packet);
+      }
+      hasPendingData() {
+        return this.execute !== _PacketParser.prototype.executeStart || this.largePacketParts.length > 0;
       }
       executeStart(chunk) {
         let start = 0;
@@ -16316,9 +17186,9 @@ var require_packet_parser = __commonJS({
   }
 });
 
-// ../../node_modules/.pnpm/mysql2@3.24.6_@types+node@22.10.2/node_modules/mysql2/lib/packets/auth_next_factor.js
+// ../../node_modules/.pnpm/mysql2@3.26.1_@types+node@22.10.2/node_modules/mysql2/lib/packets/auth_next_factor.js
 var require_auth_next_factor = __commonJS({
-  "../../node_modules/.pnpm/mysql2@3.24.6_@types+node@22.10.2/node_modules/mysql2/lib/packets/auth_next_factor.js"(exports, module) {
+  "../../node_modules/.pnpm/mysql2@3.26.1_@types+node@22.10.2/node_modules/mysql2/lib/packets/auth_next_factor.js"(exports, module) {
     "use strict";
     var Packet = require_packet();
     var AuthNextFactor = class _AuthNextFactor {
@@ -16350,9 +17220,9 @@ var require_auth_next_factor = __commonJS({
   }
 });
 
-// ../../node_modules/.pnpm/mysql2@3.24.6_@types+node@22.10.2/node_modules/mysql2/lib/packets/auth_switch_request.js
+// ../../node_modules/.pnpm/mysql2@3.26.1_@types+node@22.10.2/node_modules/mysql2/lib/packets/auth_switch_request.js
 var require_auth_switch_request = __commonJS({
-  "../../node_modules/.pnpm/mysql2@3.24.6_@types+node@22.10.2/node_modules/mysql2/lib/packets/auth_switch_request.js"(exports, module) {
+  "../../node_modules/.pnpm/mysql2@3.26.1_@types+node@22.10.2/node_modules/mysql2/lib/packets/auth_switch_request.js"(exports, module) {
     "use strict";
     var Packet = require_packet();
     var AuthSwitchRequest = class _AuthSwitchRequest {
@@ -16384,9 +17254,9 @@ var require_auth_switch_request = __commonJS({
   }
 });
 
-// ../../node_modules/.pnpm/mysql2@3.24.6_@types+node@22.10.2/node_modules/mysql2/lib/packets/auth_switch_request_more_data.js
+// ../../node_modules/.pnpm/mysql2@3.26.1_@types+node@22.10.2/node_modules/mysql2/lib/packets/auth_switch_request_more_data.js
 var require_auth_switch_request_more_data = __commonJS({
-  "../../node_modules/.pnpm/mysql2@3.24.6_@types+node@22.10.2/node_modules/mysql2/lib/packets/auth_switch_request_more_data.js"(exports, module) {
+  "../../node_modules/.pnpm/mysql2@3.26.1_@types+node@22.10.2/node_modules/mysql2/lib/packets/auth_switch_request_more_data.js"(exports, module) {
     "use strict";
     var Packet = require_packet();
     var AuthSwitchRequestMoreData = class _AuthSwitchRequestMoreData {
@@ -16415,9 +17285,9 @@ var require_auth_switch_request_more_data = __commonJS({
   }
 });
 
-// ../../node_modules/.pnpm/mysql2@3.24.6_@types+node@22.10.2/node_modules/mysql2/lib/packets/auth_switch_response.js
+// ../../node_modules/.pnpm/mysql2@3.26.1_@types+node@22.10.2/node_modules/mysql2/lib/packets/auth_switch_response.js
 var require_auth_switch_response = __commonJS({
-  "../../node_modules/.pnpm/mysql2@3.24.6_@types+node@22.10.2/node_modules/mysql2/lib/packets/auth_switch_response.js"(exports, module) {
+  "../../node_modules/.pnpm/mysql2@3.26.1_@types+node@22.10.2/node_modules/mysql2/lib/packets/auth_switch_response.js"(exports, module) {
     "use strict";
     var Packet = require_packet();
     var AuthSwitchResponse = class _AuthSwitchResponse {
@@ -16444,9 +17314,9 @@ var require_auth_switch_response = __commonJS({
   }
 });
 
-// ../../node_modules/.pnpm/mysql2@3.24.6_@types+node@22.10.2/node_modules/mysql2/lib/packets/binary_row.js
+// ../../node_modules/.pnpm/mysql2@3.26.1_@types+node@22.10.2/node_modules/mysql2/lib/packets/binary_row.js
 var require_binary_row = __commonJS({
-  "../../node_modules/.pnpm/mysql2@3.24.6_@types+node@22.10.2/node_modules/mysql2/lib/packets/binary_row.js"(exports, module) {
+  "../../node_modules/.pnpm/mysql2@3.26.1_@types+node@22.10.2/node_modules/mysql2/lib/packets/binary_row.js"(exports, module) {
     "use strict";
     var Types = require_types();
     var Packet = require_packet();
@@ -16530,9 +17400,9 @@ var require_binary_row = __commonJS({
   }
 });
 
-// ../../node_modules/.pnpm/mysql2@3.24.6_@types+node@22.10.2/node_modules/mysql2/lib/constants/commands.js
+// ../../node_modules/.pnpm/mysql2@3.26.1_@types+node@22.10.2/node_modules/mysql2/lib/constants/commands.js
 var require_commands = __commonJS({
-  "../../node_modules/.pnpm/mysql2@3.24.6_@types+node@22.10.2/node_modules/mysql2/lib/constants/commands.js"(exports, module) {
+  "../../node_modules/.pnpm/mysql2@3.26.1_@types+node@22.10.2/node_modules/mysql2/lib/constants/commands.js"(exports, module) {
     "use strict";
     module.exports = {
       SLEEP: 0,
@@ -16580,9 +17450,9 @@ var require_commands = __commonJS({
   }
 });
 
-// ../../node_modules/.pnpm/mysql2@3.24.6_@types+node@22.10.2/node_modules/mysql2/lib/packets/binlog_dump.js
+// ../../node_modules/.pnpm/mysql2@3.26.1_@types+node@22.10.2/node_modules/mysql2/lib/packets/binlog_dump.js
 var require_binlog_dump = __commonJS({
-  "../../node_modules/.pnpm/mysql2@3.24.6_@types+node@22.10.2/node_modules/mysql2/lib/packets/binlog_dump.js"(exports, module) {
+  "../../node_modules/.pnpm/mysql2@3.26.1_@types+node@22.10.2/node_modules/mysql2/lib/packets/binlog_dump.js"(exports, module) {
     "use strict";
     var Packet = require_packet();
     var CommandCodes = require_commands();
@@ -16610,9 +17480,9 @@ var require_binlog_dump = __commonJS({
   }
 });
 
-// ../../node_modules/.pnpm/mysql2@3.24.6_@types+node@22.10.2/node_modules/mysql2/lib/constants/client.js
+// ../../node_modules/.pnpm/mysql2@3.26.1_@types+node@22.10.2/node_modules/mysql2/lib/constants/client.js
 var require_client3 = __commonJS({
-  "../../node_modules/.pnpm/mysql2@3.24.6_@types+node@22.10.2/node_modules/mysql2/lib/constants/client.js"(exports) {
+  "../../node_modules/.pnpm/mysql2@3.26.1_@types+node@22.10.2/node_modules/mysql2/lib/constants/client.js"(exports) {
     "use strict";
     exports.LONG_PASSWORD = 1;
     exports.FOUND_ROWS = 2;
@@ -16645,9 +17515,9 @@ var require_client3 = __commonJS({
   }
 });
 
-// ../../node_modules/.pnpm/mysql2@3.24.6_@types+node@22.10.2/node_modules/mysql2/lib/auth_41.js
+// ../../node_modules/.pnpm/mysql2@3.26.1_@types+node@22.10.2/node_modules/mysql2/lib/auth_41.js
 var require_auth_41 = __commonJS({
-  "../../node_modules/.pnpm/mysql2@3.24.6_@types+node@22.10.2/node_modules/mysql2/lib/auth_41.js"(exports) {
+  "../../node_modules/.pnpm/mysql2@3.26.1_@types+node@22.10.2/node_modules/mysql2/lib/auth_41.js"(exports) {
     "use strict";
     var crypto = __require("crypto");
     function sha1(msg, msg1, msg2) {
@@ -16704,9 +17574,9 @@ var require_auth_41 = __commonJS({
   }
 });
 
-// ../../node_modules/.pnpm/mysql2@3.24.6_@types+node@22.10.2/node_modules/mysql2/lib/constants/charset_encodings.js
+// ../../node_modules/.pnpm/mysql2@3.26.1_@types+node@22.10.2/node_modules/mysql2/lib/constants/charset_encodings.js
 var require_charset_encodings = __commonJS({
-  "../../node_modules/.pnpm/mysql2@3.24.6_@types+node@22.10.2/node_modules/mysql2/lib/constants/charset_encodings.js"(exports, module) {
+  "../../node_modules/.pnpm/mysql2@3.26.1_@types+node@22.10.2/node_modules/mysql2/lib/constants/charset_encodings.js"(exports, module) {
     "use strict";
     var encodings = [
       "utf8",
@@ -16715,7 +17585,7 @@ var require_charset_encodings = __commonJS({
       "dec8",
       "cp850",
       "latin1",
-      "hp8",
+      "hproman8",
       "koi8r",
       "latin1",
       "latin2",
@@ -16781,7 +17651,7 @@ var require_charset_encodings = __commonJS({
       "dec8",
       "greek",
       "hebrew",
-      "hp8",
+      "hproman8",
       "keybcs2",
       "koi8r",
       "koi8u",
@@ -17045,9 +17915,9 @@ var require_charset_encodings = __commonJS({
   }
 });
 
-// ../../node_modules/.pnpm/mysql2@3.24.6_@types+node@22.10.2/node_modules/mysql2/lib/packets/change_user.js
+// ../../node_modules/.pnpm/mysql2@3.26.1_@types+node@22.10.2/node_modules/mysql2/lib/packets/change_user.js
 var require_change_user = __commonJS({
-  "../../node_modules/.pnpm/mysql2@3.24.6_@types+node@22.10.2/node_modules/mysql2/lib/packets/change_user.js"(exports, module) {
+  "../../node_modules/.pnpm/mysql2@3.26.1_@types+node@22.10.2/node_modules/mysql2/lib/packets/change_user.js"(exports, module) {
     "use strict";
     var CommandCode = require_commands();
     var ClientConstants = require_client3();
@@ -17140,9 +18010,9 @@ var require_change_user = __commonJS({
   }
 });
 
-// ../../node_modules/.pnpm/mysql2@3.24.6_@types+node@22.10.2/node_modules/mysql2/lib/packets/close_statement.js
+// ../../node_modules/.pnpm/mysql2@3.26.1_@types+node@22.10.2/node_modules/mysql2/lib/packets/close_statement.js
 var require_close_statement = __commonJS({
-  "../../node_modules/.pnpm/mysql2@3.24.6_@types+node@22.10.2/node_modules/mysql2/lib/packets/close_statement.js"(exports, module) {
+  "../../node_modules/.pnpm/mysql2@3.26.1_@types+node@22.10.2/node_modules/mysql2/lib/packets/close_statement.js"(exports, module) {
     "use strict";
     var Packet = require_packet();
     var CommandCodes = require_commands();
@@ -17163,9 +18033,9 @@ var require_close_statement = __commonJS({
   }
 });
 
-// ../../node_modules/.pnpm/mysql2@3.24.6_@types+node@22.10.2/node_modules/mysql2/lib/constants/field_flags.js
+// ../../node_modules/.pnpm/mysql2@3.26.1_@types+node@22.10.2/node_modules/mysql2/lib/constants/field_flags.js
 var require_field_flags = __commonJS({
-  "../../node_modules/.pnpm/mysql2@3.24.6_@types+node@22.10.2/node_modules/mysql2/lib/constants/field_flags.js"(exports) {
+  "../../node_modules/.pnpm/mysql2@3.26.1_@types+node@22.10.2/node_modules/mysql2/lib/constants/field_flags.js"(exports) {
     "use strict";
     exports.NOT_NULL = 1;
     exports.PRI_KEY = 2;
@@ -17185,9 +18055,9 @@ var require_field_flags = __commonJS({
   }
 });
 
-// ../../node_modules/.pnpm/mysql2@3.24.6_@types+node@22.10.2/node_modules/mysql2/lib/packets/column_definition.js
+// ../../node_modules/.pnpm/mysql2@3.26.1_@types+node@22.10.2/node_modules/mysql2/lib/packets/column_definition.js
 var require_column_definition = __commonJS({
-  "../../node_modules/.pnpm/mysql2@3.24.6_@types+node@22.10.2/node_modules/mysql2/lib/packets/column_definition.js"(exports, module) {
+  "../../node_modules/.pnpm/mysql2@3.26.1_@types+node@22.10.2/node_modules/mysql2/lib/packets/column_definition.js"(exports, module) {
     "use strict";
     var Packet = require_packet();
     var StringParser = require_string();
@@ -17452,9 +18322,9 @@ var require_column_definition = __commonJS({
   }
 });
 
-// ../../node_modules/.pnpm/mysql2@3.24.6_@types+node@22.10.2/node_modules/mysql2/lib/constants/cursor.js
+// ../../node_modules/.pnpm/mysql2@3.26.1_@types+node@22.10.2/node_modules/mysql2/lib/constants/cursor.js
 var require_cursor = __commonJS({
-  "../../node_modules/.pnpm/mysql2@3.24.6_@types+node@22.10.2/node_modules/mysql2/lib/constants/cursor.js"(exports, module) {
+  "../../node_modules/.pnpm/mysql2@3.26.1_@types+node@22.10.2/node_modules/mysql2/lib/constants/cursor.js"(exports, module) {
     "use strict";
     module.exports = {
       NO_CURSOR: 0,
@@ -17466,9 +18336,9 @@ var require_cursor = __commonJS({
   }
 });
 
-// ../../node_modules/.pnpm/mysql2@3.24.6_@types+node@22.10.2/node_modules/mysql2/lib/packets/typed_parameter.js
+// ../../node_modules/.pnpm/mysql2@3.26.1_@types+node@22.10.2/node_modules/mysql2/lib/packets/typed_parameter.js
 var require_typed_parameter = __commonJS({
-  "../../node_modules/.pnpm/mysql2@3.24.6_@types+node@22.10.2/node_modules/mysql2/lib/packets/typed_parameter.js"(exports, module) {
+  "../../node_modules/.pnpm/mysql2@3.26.1_@types+node@22.10.2/node_modules/mysql2/lib/packets/typed_parameter.js"(exports, module) {
     "use strict";
     var Types = require_types();
     var Packet = require_packet();
@@ -17679,9 +18549,14 @@ var require_typed_parameter = __commonJS({
         };
       };
     }
+    function asBuffer(bytes) {
+      return Buffer.isBuffer(bytes) ? bytes : Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    }
     function lengthCodedEncoder(encoding) {
       return (value) => {
-        if (!Buffer.isBuffer(value)) {
+        if (ArrayBuffer.isView(value)) {
+          value = asBuffer(value);
+        } else {
           const string = typeof value === "string" ? value : String(value);
           if (StringParser.hasFastUtf8Write && (encoding === "utf8" || encoding === "utf-8")) {
             const byteLength = Buffer.byteLength(string, "utf8");
@@ -17704,7 +18579,7 @@ var require_typed_parameter = __commonJS({
     function jsonEncoder(encoding) {
       const encodeText = lengthCodedEncoder(encoding);
       return (value) => encodeText(
-        typeof value === "string" || Buffer.isBuffer(value) ? value : JSON.stringify(value)
+        typeof value === "string" || ArrayBuffer.isView(value) ? value : JSON.stringify(value)
       );
     }
     function encoderFor(type, encoding, timezone) {
@@ -17809,6 +18684,7 @@ var require_typed_parameter = __commonJS({
     }
     module.exports = {
       TypedParameter,
+      asBuffer,
       encodeTypedParameter,
       integerHint,
       types
@@ -17816,21 +18692,38 @@ var require_typed_parameter = __commonJS({
   }
 });
 
-// ../../node_modules/.pnpm/mysql2@3.24.6_@types+node@22.10.2/node_modules/mysql2/lib/packets/encode_parameter.js
+// ../../node_modules/.pnpm/mysql2@3.26.1_@types+node@22.10.2/node_modules/mysql2/lib/packets/encode_parameter.js
 var require_encode_parameter = __commonJS({
-  "../../node_modules/.pnpm/mysql2@3.24.6_@types+node@22.10.2/node_modules/mysql2/lib/packets/encode_parameter.js"(exports, module) {
+  "../../node_modules/.pnpm/mysql2@3.26.1_@types+node@22.10.2/node_modules/mysql2/lib/packets/encode_parameter.js"(exports, module) {
     "use strict";
+    var { isAnyArrayBuffer } = __require("util").types;
     var Types = require_types();
     var Packet = require_packet();
     var StringParser = require_string();
     var {
       TypedParameter,
+      asBuffer,
       encodeTypedParameter,
       integerHint
     } = require_typed_parameter();
     var FieldFlags = require_field_flags();
     function isJSON(value) {
-      return Array.isArray(value) || value.constructor === Object || typeof value.toJSON === "function" && !Buffer.isBuffer(value);
+      if (Array.isArray(value) || value.constructor === Object) {
+        return true;
+      }
+      const prototype = Object.getPrototypeOf(value);
+      return prototype === null || prototype === Object.prototype || typeof value.toJSON === "function" && !Buffer.isBuffer(value);
+    }
+    function constructorName(value) {
+      const prototype = Object.getPrototypeOf(value);
+      const constructor = prototype && Object.getOwnPropertyDescriptor(prototype, "constructor");
+      const name = constructor && typeof constructor.value === "function" ? Object.getOwnPropertyDescriptor(constructor.value, "name") : void 0;
+      return name && typeof name.value === "string" && name.value !== "" ? name.value : "object";
+    }
+    function unsupportedParameter(received) {
+      return new TypeError(
+        `Bind parameters must be null, a number, boolean, bigint, string, Date, Buffer, ArrayBuffer, TypedArray, DataView, plain object, array, or an object with toJSON(); received ${received}`
+      );
     }
     function toParameter(value, encoding, timezone, jsonAsString, hint) {
       if (value instanceof TypedParameter) {
@@ -17876,10 +18769,17 @@ var require_encode_parameter = __commonJS({
               if (!jsonAsString) {
                 type = Types.JSON;
               }
-            } else if (Buffer.isBuffer(value)) {
+            } else if (ArrayBuffer.isView(value)) {
+              value = asBuffer(value);
               type = Types.BLOB;
               length = Packet.lengthCodedNumberLength(value.length) + value.length;
               writer = Packet.prototype.writeLengthCodedBuffer;
+            } else if (isAnyArrayBuffer(value)) {
+              value = Buffer.from(value);
+              length = Packet.lengthCodedNumberLength(value.length) + value.length;
+              writer = Packet.prototype.writeLengthCodedBuffer;
+            } else {
+              throw unsupportedParameter(constructorName(value));
             }
             break;
           default:
@@ -17893,7 +18793,10 @@ var require_encode_parameter = __commonJS({
       }
       let byteLength;
       if (length === void 0) {
-        if (typeof value === "string" && StringParser.hasFastUtf8Write && (encoding === "utf8" || encoding === "utf-8")) {
+        if (typeof value !== "string") {
+          throw unsupportedParameter(`a value that converts to ${typeof value}`);
+        }
+        if (StringParser.hasFastUtf8Write && (encoding === "utf8" || encoding === "utf-8")) {
           byteLength = Buffer.byteLength(value, "utf8");
           length = Packet.lengthCodedNumberLength(byteLength) + byteLength;
           writer = Packet.prototype.writeLengthCodedUtf8String;
@@ -17918,9 +18821,9 @@ var require_encode_parameter = __commonJS({
   }
 });
 
-// ../../node_modules/.pnpm/mysql2@3.24.6_@types+node@22.10.2/node_modules/mysql2/lib/packets/execute.js
+// ../../node_modules/.pnpm/mysql2@3.26.1_@types+node@22.10.2/node_modules/mysql2/lib/packets/execute.js
 var require_execute = __commonJS({
-  "../../node_modules/.pnpm/mysql2@3.24.6_@types+node@22.10.2/node_modules/mysql2/lib/packets/execute.js"(exports, module) {
+  "../../node_modules/.pnpm/mysql2@3.26.1_@types+node@22.10.2/node_modules/mysql2/lib/packets/execute.js"(exports, module) {
     "use strict";
     var CursorType = require_cursor();
     var CommandCodes = require_commands();
@@ -18091,9 +18994,9 @@ var require_execute = __commonJS({
   }
 });
 
-// ../../node_modules/.pnpm/mysql2@3.24.6_@types+node@22.10.2/node_modules/mysql2/lib/packets/handshake.js
+// ../../node_modules/.pnpm/mysql2@3.26.1_@types+node@22.10.2/node_modules/mysql2/lib/packets/handshake.js
 var require_handshake = __commonJS({
-  "../../node_modules/.pnpm/mysql2@3.24.6_@types+node@22.10.2/node_modules/mysql2/lib/packets/handshake.js"(exports, module) {
+  "../../node_modules/.pnpm/mysql2@3.26.1_@types+node@22.10.2/node_modules/mysql2/lib/packets/handshake.js"(exports, module) {
     "use strict";
     var Packet = require_packet();
     var ClientConstants = require_client3();
@@ -18201,9 +19104,9 @@ var require_handshake = __commonJS({
   }
 });
 
-// ../../node_modules/.pnpm/mysql2@3.24.6_@types+node@22.10.2/node_modules/mysql2/lib/packets/handshake_response.js
+// ../../node_modules/.pnpm/mysql2@3.26.1_@types+node@22.10.2/node_modules/mysql2/lib/packets/handshake_response.js
 var require_handshake_response = __commonJS({
-  "../../node_modules/.pnpm/mysql2@3.24.6_@types+node@22.10.2/node_modules/mysql2/lib/packets/handshake_response.js"(exports, module) {
+  "../../node_modules/.pnpm/mysql2@3.26.1_@types+node@22.10.2/node_modules/mysql2/lib/packets/handshake_response.js"(exports, module) {
     "use strict";
     var ClientConstants = require_client3();
     var CharsetToEncoding = require_charset_encodings();
@@ -18362,14 +19265,171 @@ var require_handshake_response = __commonJS({
   }
 });
 
-// ../../node_modules/.pnpm/mysql2@3.24.6_@types+node@22.10.2/node_modules/mysql2/lib/packets/prepare_statement.js
+// ../../node_modules/.pnpm/mysql2@3.26.1_@types+node@22.10.2/node_modules/mysql2/lib/parsers/sql_charset.js
+var require_sql_charset = __commonJS({
+  "../../node_modules/.pnpm/mysql2@3.26.1_@types+node@22.10.2/node_modules/mysql2/lib/parsers/sql_charset.js"(exports, module) {
+    "use strict";
+    var StringParser = require_string();
+    var SUBSTITUTE = "?";
+    var NON_ASCII = /[\u0080-￿]/;
+    var UNKNOWN = 0;
+    var SAFE = 1;
+    var UNSAFE = 2;
+    var UNICODE_ENCODINGS = /* @__PURE__ */ new Set([
+      "utf8",
+      "utf-8",
+      "cesu8",
+      "ucs2",
+      "utf16",
+      "utf16-le",
+      "utf32"
+    ]);
+    var TRUNCATING_ENCODING_LIMITS = /* @__PURE__ */ new Map([
+      ["latin1", 255],
+      ["binary", 255],
+      ["ascii", 127]
+    ]);
+    var inRange = (byte, low, high) => byte >= low && byte <= high;
+    var doubleByte = (isHead, isTail) => ({
+      isHead,
+      isCharacter: (bytes) => bytes.length === 2 && isHead(bytes[0]) && isTail(bytes[1])
+    });
+    var isSjisHead = (byte) => inRange(byte, 129, 159) || inRange(byte, 224, 252);
+    var isSjisTail = (byte) => inRange(byte, 64, 126) || inRange(byte, 128, 252);
+    var sjis = doubleByte(isSjisHead, isSjisTail);
+    var isGbkHead = (byte) => inRange(byte, 129, 254);
+    var isGbkTail = (byte) => inRange(byte, 64, 126) || inRange(byte, 128, 254);
+    var isGb18030FourByteTail = (byte) => inRange(byte, 48, 57);
+    var isEucJpByte = (byte) => inRange(byte, 161, 254);
+    var EUCJP_SS2 = 142;
+    var EUCJP_SS3 = 143;
+    var MULTI_BYTE_GRAMMARS = /* @__PURE__ */ new Map([
+      [
+        "big5",
+        doubleByte(
+          (byte) => inRange(byte, 161, 249),
+          (byte) => inRange(byte, 64, 126) || inRange(byte, 161, 254)
+        )
+      ],
+      [
+        "gb2312",
+        doubleByte(
+          (byte) => inRange(byte, 161, 247),
+          (byte) => inRange(byte, 161, 254)
+        )
+      ],
+      ["gbk", doubleByte(isGbkHead, isGbkTail)],
+      [
+        "gb18030",
+        {
+          isHead: isGbkHead,
+          isCharacter: (bytes) => bytes.length === 2 && isGbkHead(bytes[0]) && isGbkTail(bytes[1]) || bytes.length === 4 && isGbkHead(bytes[0]) && isGb18030FourByteTail(bytes[1]) && isGbkHead(bytes[2]) && isGb18030FourByteTail(bytes[3])
+        }
+      ],
+      [
+        "euckr",
+        doubleByte(
+          (byte) => inRange(byte, 129, 254),
+          (byte) => inRange(byte, 65, 90) || inRange(byte, 97, 122) || inRange(byte, 129, 254)
+        )
+      ],
+      ["sjis", sjis],
+      ["cp932", sjis],
+      [
+        "eucjp",
+        {
+          isHead: (byte) => isEucJpByte(byte) || byte === EUCJP_SS2 || byte === EUCJP_SS3,
+          isCharacter: (bytes) => bytes.length === 2 && (isEucJpByte(bytes[0]) && isEucJpByte(bytes[1]) || bytes[0] === EUCJP_SS2 && inRange(bytes[1], 161, 223)) || bytes.length === 3 && bytes[0] === EUCJP_SS3 && isEucJpByte(bytes[1]) && isEucJpByte(bytes[2])
+        }
+      ]
+    ]);
+    var SINGLE_BYTE_GRAMMAR = {
+      isHead: () => false,
+      isCharacter: () => false
+    };
+    var isLexedAsOneCharacter = (character, encoding, grammar) => {
+      const bytes = StringParser.encode(character, encoding);
+      if (bytes.length === 1) {
+        return bytes[0] >= 128 && !grammar.isHead(bytes[0]);
+      }
+      return grammar.isCharacter(bytes);
+    };
+    var createTranscodingCheck = (encoding) => {
+      const grammar = MULTI_BYTE_GRAMMARS.get(encoding) || SINGLE_BYTE_GRAMMAR;
+      const verdicts = new Uint8Array(65536);
+      return (sql, index, width) => {
+        if (width === 2) {
+          return isLexedAsOneCharacter(
+            sql.slice(index, index + 2),
+            encoding,
+            grammar
+          );
+        }
+        const code = sql.charCodeAt(index);
+        if (verdicts[code] === UNKNOWN) {
+          verdicts[code] = isLexedAsOneCharacter(
+            String.fromCharCode(code),
+            encoding,
+            grammar
+          ) ? SAFE : UNSAFE;
+        }
+        return verdicts[code] === SAFE;
+      };
+    };
+    var createTruncationCheck = (limit) => (sql, index, width) => width === 1 && sql.charCodeAt(index) <= limit;
+    var checks = /* @__PURE__ */ new Map();
+    var checkFor = (encoding) => {
+      if (UNICODE_ENCODINGS.has(encoding)) {
+        return null;
+      }
+      let check = checks.get(encoding);
+      if (check === void 0) {
+        const limit = TRUNCATING_ENCODING_LIMITS.get(encoding);
+        check = limit === void 0 ? createTranscodingCheck(encoding) : createTruncationCheck(limit);
+        checks.set(encoding, check);
+      }
+      return check;
+    };
+    var isHighSurrogate = (code) => code >= 55296 && code <= 56319;
+    var isLowSurrogate = (code) => code >= 56320 && code <= 57343;
+    var replaceUnsafeCharacters = (sql, encoding) => {
+      const check = checkFor(encoding);
+      if (check === null) {
+        return sql;
+      }
+      const firstNonAscii = sql.search(NON_ASCII);
+      if (firstNonAscii === -1) {
+        return sql;
+      }
+      let result = "";
+      let copiedUpTo = 0;
+      for (let index = firstNonAscii; index < sql.length; index++) {
+        const code = sql.charCodeAt(index);
+        if (code < 128) {
+          continue;
+        }
+        const width = isHighSurrogate(code) && isLowSurrogate(sql.charCodeAt(index + 1)) ? 2 : 1;
+        if (!check(sql, index, width)) {
+          result += sql.slice(copiedUpTo, index) + SUBSTITUTE;
+          copiedUpTo = index + width;
+        }
+        index += width - 1;
+      }
+      return copiedUpTo === 0 ? sql : result + sql.slice(copiedUpTo);
+    };
+    module.exports = { replaceUnsafeCharacters };
+  }
+});
+
+// ../../node_modules/.pnpm/mysql2@3.26.1_@types+node@22.10.2/node_modules/mysql2/lib/packets/prepare_statement.js
 var require_prepare_statement = __commonJS({
-  "../../node_modules/.pnpm/mysql2@3.24.6_@types+node@22.10.2/node_modules/mysql2/lib/packets/prepare_statement.js"(exports, module) {
+  "../../node_modules/.pnpm/mysql2@3.26.1_@types+node@22.10.2/node_modules/mysql2/lib/packets/prepare_statement.js"(exports, module) {
     "use strict";
     var Packet = require_packet();
     var CommandCodes = require_commands();
     var StringParser = require_string();
     var CharsetToEncoding = require_charset_encodings();
+    var { replaceUnsafeCharacters } = require_sql_charset();
     var PrepareStatement = class {
       constructor(sql, charsetNumber) {
         this.query = sql;
@@ -18377,16 +19437,17 @@ var require_prepare_statement = __commonJS({
         this.encoding = CharsetToEncoding[charsetNumber];
       }
       toPacket() {
+        const sql = replaceUnsafeCharacters(this.query, this.encoding);
         if (StringParser.hasFastUtf8Write && (this.encoding === "utf8" || this.encoding === "utf-8")) {
-          const length2 = 5 + Buffer.byteLength(this.query, "utf8");
+          const length2 = 5 + Buffer.byteLength(sql, "utf8");
           const buffer2 = Buffer.allocUnsafe(length2);
           buffer2[4] = CommandCodes.STMT_PREPARE;
-          buffer2.utf8Write(this.query, 5, length2 - 5);
+          buffer2.utf8Write(sql, 5, length2 - 5);
           const packet2 = new Packet(0, buffer2, 0, length2);
           packet2.offset = length2;
           return packet2;
         }
-        const buf = StringParser.encode(this.query, this.encoding);
+        const buf = StringParser.encode(sql, this.encoding);
         const length = 5 + buf.length;
         const buffer = Buffer.allocUnsafe(length);
         const packet = new Packet(0, buffer, 0, length);
@@ -18400,9 +19461,9 @@ var require_prepare_statement = __commonJS({
   }
 });
 
-// ../../node_modules/.pnpm/mysql2@3.24.6_@types+node@22.10.2/node_modules/mysql2/lib/packets/prepared_statement_header.js
+// ../../node_modules/.pnpm/mysql2@3.26.1_@types+node@22.10.2/node_modules/mysql2/lib/packets/prepared_statement_header.js
 var require_prepared_statement_header = __commonJS({
-  "../../node_modules/.pnpm/mysql2@3.24.6_@types+node@22.10.2/node_modules/mysql2/lib/packets/prepared_statement_header.js"(exports, module) {
+  "../../node_modules/.pnpm/mysql2@3.26.1_@types+node@22.10.2/node_modules/mysql2/lib/packets/prepared_statement_header.js"(exports, module) {
     "use strict";
     var PreparedStatementHeader = class {
       constructor(packet) {
@@ -18418,9 +19479,9 @@ var require_prepared_statement_header = __commonJS({
   }
 });
 
-// ../../node_modules/.pnpm/mysql2@3.24.6_@types+node@22.10.2/node_modules/mysql2/lib/packets/query.js
+// ../../node_modules/.pnpm/mysql2@3.26.1_@types+node@22.10.2/node_modules/mysql2/lib/packets/query.js
 var require_query3 = __commonJS({
-  "../../node_modules/.pnpm/mysql2@3.24.6_@types+node@22.10.2/node_modules/mysql2/lib/packets/query.js"(exports, module) {
+  "../../node_modules/.pnpm/mysql2@3.26.1_@types+node@22.10.2/node_modules/mysql2/lib/packets/query.js"(exports, module) {
     "use strict";
     var Packet = require_packet();
     var CommandCode = require_commands();
@@ -18428,6 +19489,7 @@ var require_query3 = __commonJS({
     var CharsetToEncoding = require_charset_encodings();
     var ClientConstants = require_client3();
     var { toParameter } = require_encode_parameter();
+    var { replaceUnsafeCharacters } = require_sql_charset();
     var { hasFastUtf8Write } = StringParser;
     function toQueryPacket(buffer, headerLength, length) {
       buffer[4] = CommandCode.QUERY;
@@ -18448,23 +19510,24 @@ var require_query3 = __commonJS({
         this.clientFlags = clientFlags || 0;
       }
       toPacket() {
+        const sql = replaceUnsafeCharacters(this.query, this.encoding);
         const useQueryAttributes = this.clientFlags & ClientConstants.CLIENT_QUERY_ATTRIBUTES;
         const attributeCount = useQueryAttributes && this.attributes ? Object.keys(this.attributes).length : 0;
         if (attributeCount === 0) {
           const headerLength = useQueryAttributes ? 7 : 5;
           if (hasFastUtf8Write && (this.encoding === "utf8" || this.encoding === "utf-8")) {
-            const length3 = headerLength + Buffer.byteLength(this.query, "utf8");
+            const length3 = headerLength + Buffer.byteLength(sql, "utf8");
             const buffer2 = Buffer.allocUnsafe(length3);
-            buffer2.utf8Write(this.query, headerLength, length3 - headerLength);
+            buffer2.utf8Write(sql, headerLength, length3 - headerLength);
             return toQueryPacket(buffer2, headerLength, length3);
           }
           if (Buffer.isEncoding(this.encoding)) {
-            const length3 = headerLength + Buffer.byteLength(this.query, this.encoding);
+            const length3 = headerLength + Buffer.byteLength(sql, this.encoding);
             const buffer2 = Buffer.allocUnsafe(length3);
-            buffer2.write(this.query, headerLength, this.encoding);
+            buffer2.write(sql, headerLength, this.encoding);
             return toQueryPacket(buffer2, headerLength, length3);
           }
-          const sqlBuffer2 = StringParser.encode(this.query, this.encoding);
+          const sqlBuffer2 = StringParser.encode(sql, this.encoding);
           const length2 = headerLength + sqlBuffer2.length;
           const buffer = Buffer.allocUnsafe(length2);
           sqlBuffer2.copy(buffer, headerLength);
@@ -18487,7 +19550,7 @@ var require_query3 = __commonJS({
             length += parameters[i].length;
           }
         }
-        const sqlBuffer = StringParser.encode(this.query, this.encoding);
+        const sqlBuffer = StringParser.encode(sql, this.encoding);
         length += sqlBuffer.length;
         const packet = new Packet(0, Buffer.allocUnsafe(length), 0, length);
         packet.offset = 4;
@@ -18538,9 +19601,9 @@ var require_query3 = __commonJS({
   }
 });
 
-// ../../node_modules/.pnpm/mysql2@3.24.6_@types+node@22.10.2/node_modules/mysql2/lib/packets/register_slave.js
+// ../../node_modules/.pnpm/mysql2@3.26.1_@types+node@22.10.2/node_modules/mysql2/lib/packets/register_slave.js
 var require_register_slave = __commonJS({
-  "../../node_modules/.pnpm/mysql2@3.24.6_@types+node@22.10.2/node_modules/mysql2/lib/packets/register_slave.js"(exports, module) {
+  "../../node_modules/.pnpm/mysql2@3.26.1_@types+node@22.10.2/node_modules/mysql2/lib/packets/register_slave.js"(exports, module) {
     "use strict";
     var Packet = require_packet();
     var CommandCodes = require_commands();
@@ -18578,9 +19641,9 @@ var require_register_slave = __commonJS({
   }
 });
 
-// ../../node_modules/.pnpm/mysql2@3.24.6_@types+node@22.10.2/node_modules/mysql2/lib/packets/reset_connection.js
+// ../../node_modules/.pnpm/mysql2@3.26.1_@types+node@22.10.2/node_modules/mysql2/lib/packets/reset_connection.js
 var require_reset_connection = __commonJS({
-  "../../node_modules/.pnpm/mysql2@3.24.6_@types+node@22.10.2/node_modules/mysql2/lib/packets/reset_connection.js"(exports, module) {
+  "../../node_modules/.pnpm/mysql2@3.26.1_@types+node@22.10.2/node_modules/mysql2/lib/packets/reset_connection.js"(exports, module) {
     "use strict";
     var Packet = require_packet();
     var CommandCodes = require_commands();
@@ -18598,9 +19661,9 @@ var require_reset_connection = __commonJS({
   }
 });
 
-// ../../node_modules/.pnpm/mysql2@3.24.6_@types+node@22.10.2/node_modules/mysql2/lib/constants/server_status.js
+// ../../node_modules/.pnpm/mysql2@3.26.1_@types+node@22.10.2/node_modules/mysql2/lib/constants/server_status.js
 var require_server_status = __commonJS({
-  "../../node_modules/.pnpm/mysql2@3.24.6_@types+node@22.10.2/node_modules/mysql2/lib/constants/server_status.js"(exports) {
+  "../../node_modules/.pnpm/mysql2@3.26.1_@types+node@22.10.2/node_modules/mysql2/lib/constants/server_status.js"(exports) {
     "use strict";
     exports.SERVER_STATUS_IN_TRANS = 1;
     exports.SERVER_STATUS_AUTOCOMMIT = 2;
@@ -18619,9 +19682,9 @@ var require_server_status = __commonJS({
   }
 });
 
-// ../../node_modules/.pnpm/mysql2@3.24.6_@types+node@22.10.2/node_modules/mysql2/lib/constants/encoding_charset.js
+// ../../node_modules/.pnpm/mysql2@3.26.1_@types+node@22.10.2/node_modules/mysql2/lib/constants/encoding_charset.js
 var require_encoding_charset = __commonJS({
-  "../../node_modules/.pnpm/mysql2@3.24.6_@types+node@22.10.2/node_modules/mysql2/lib/constants/encoding_charset.js"(exports, module) {
+  "../../node_modules/.pnpm/mysql2@3.26.1_@types+node@22.10.2/node_modules/mysql2/lib/constants/encoding_charset.js"(exports, module) {
     "use strict";
     module.exports = {
       big5: 1,
@@ -18671,9 +19734,9 @@ var require_encoding_charset = __commonJS({
   }
 });
 
-// ../../node_modules/.pnpm/mysql2@3.24.6_@types+node@22.10.2/node_modules/mysql2/lib/constants/session_track.js
+// ../../node_modules/.pnpm/mysql2@3.26.1_@types+node@22.10.2/node_modules/mysql2/lib/constants/session_track.js
 var require_session_track = __commonJS({
-  "../../node_modules/.pnpm/mysql2@3.24.6_@types+node@22.10.2/node_modules/mysql2/lib/constants/session_track.js"(exports) {
+  "../../node_modules/.pnpm/mysql2@3.26.1_@types+node@22.10.2/node_modules/mysql2/lib/constants/session_track.js"(exports) {
     "use strict";
     exports.SYSTEM_VARIABLES = 0;
     exports.SCHEMA = 1;
@@ -18686,9 +19749,9 @@ var require_session_track = __commonJS({
   }
 });
 
-// ../../node_modules/.pnpm/mysql2@3.24.6_@types+node@22.10.2/node_modules/mysql2/lib/packets/resultset_header.js
+// ../../node_modules/.pnpm/mysql2@3.26.1_@types+node@22.10.2/node_modules/mysql2/lib/packets/resultset_header.js
 var require_resultset_header = __commonJS({
-  "../../node_modules/.pnpm/mysql2@3.24.6_@types+node@22.10.2/node_modules/mysql2/lib/packets/resultset_header.js"(exports, module) {
+  "../../node_modules/.pnpm/mysql2@3.26.1_@types+node@22.10.2/node_modules/mysql2/lib/packets/resultset_header.js"(exports, module) {
     "use strict";
     var Packet = require_packet();
     var ClientConstants = require_client3();
@@ -18719,6 +19782,9 @@ var require_resultset_header = __commonJS({
           this.warningStatus = packet.readInt16();
         } else if (isSet("TRANSACTIONS")) {
           this.serverStatus = packet.readInt16();
+        }
+        if (this.serverStatus !== void 0) {
+          connection.serverStatus = this.serverStatus;
         }
         let stateChanges = null;
         if (isSet("SESSION_TRACK") && packet.offset < packet.end) {
@@ -18796,9 +19862,9 @@ var require_resultset_header = __commonJS({
   }
 });
 
-// ../../node_modules/.pnpm/mysql2@3.24.6_@types+node@22.10.2/node_modules/mysql2/lib/packets/ssl_request.js
+// ../../node_modules/.pnpm/mysql2@3.26.1_@types+node@22.10.2/node_modules/mysql2/lib/packets/ssl_request.js
 var require_ssl_request = __commonJS({
-  "../../node_modules/.pnpm/mysql2@3.24.6_@types+node@22.10.2/node_modules/mysql2/lib/packets/ssl_request.js"(exports, module) {
+  "../../node_modules/.pnpm/mysql2@3.26.1_@types+node@22.10.2/node_modules/mysql2/lib/packets/ssl_request.js"(exports, module) {
     "use strict";
     var ClientConstants = require_client3();
     var Packet = require_packet();
@@ -18826,9 +19892,9 @@ var require_ssl_request = __commonJS({
   }
 });
 
-// ../../node_modules/.pnpm/mysql2@3.24.6_@types+node@22.10.2/node_modules/mysql2/lib/packets/text_row.js
+// ../../node_modules/.pnpm/mysql2@3.26.1_@types+node@22.10.2/node_modules/mysql2/lib/packets/text_row.js
 var require_text_row = __commonJS({
-  "../../node_modules/.pnpm/mysql2@3.24.6_@types+node@22.10.2/node_modules/mysql2/lib/packets/text_row.js"(exports, module) {
+  "../../node_modules/.pnpm/mysql2@3.26.1_@types+node@22.10.2/node_modules/mysql2/lib/packets/text_row.js"(exports, module) {
     "use strict";
     var Packet = require_packet();
     var TextRow = class _TextRow {
@@ -18873,9 +19939,9 @@ var require_text_row = __commonJS({
   }
 });
 
-// ../../node_modules/.pnpm/mysql2@3.24.6_@types+node@22.10.2/node_modules/mysql2/lib/packets/index.js
+// ../../node_modules/.pnpm/mysql2@3.26.1_@types+node@22.10.2/node_modules/mysql2/lib/packets/index.js
 var require_packets = __commonJS({
-  "../../node_modules/.pnpm/mysql2@3.24.6_@types+node@22.10.2/node_modules/mysql2/lib/packets/index.js"(exports, module) {
+  "../../node_modules/.pnpm/mysql2@3.26.1_@types+node@22.10.2/node_modules/mysql2/lib/packets/index.js"(exports, module) {
     "use strict";
     var process2 = __require("process");
     var AuthNextFactor = require_auth_next_factor();
@@ -19005,9 +20071,9 @@ var require_packets = __commonJS({
   }
 });
 
-// ../../node_modules/.pnpm/mysql2@3.24.6_@types+node@22.10.2/node_modules/mysql2/lib/commands/command.js
+// ../../node_modules/.pnpm/mysql2@3.26.1_@types+node@22.10.2/node_modules/mysql2/lib/commands/command.js
 var require_command = __commonJS({
-  "../../node_modules/.pnpm/mysql2@3.24.6_@types+node@22.10.2/node_modules/mysql2/lib/commands/command.js"(exports, module) {
+  "../../node_modules/.pnpm/mysql2@3.26.1_@types+node@22.10.2/node_modules/mysql2/lib/commands/command.js"(exports, module) {
     "use strict";
     var EventEmitter = __require("events").EventEmitter;
     var Timers = __require("timers");
@@ -19059,9 +20125,9 @@ var require_command = __commonJS({
   }
 });
 
-// ../../node_modules/.pnpm/mysql2@3.24.6_@types+node@22.10.2/node_modules/mysql2/lib/constants/mariadb_client.js
+// ../../node_modules/.pnpm/mysql2@3.26.1_@types+node@22.10.2/node_modules/mysql2/lib/constants/mariadb_client.js
 var require_mariadb_client = __commonJS({
-  "../../node_modules/.pnpm/mysql2@3.24.6_@types+node@22.10.2/node_modules/mysql2/lib/constants/mariadb_client.js"(exports) {
+  "../../node_modules/.pnpm/mysql2@3.26.1_@types+node@22.10.2/node_modules/mysql2/lib/constants/mariadb_client.js"(exports) {
     "use strict";
     exports.MARIADB_CLIENT_PROGRESS = 1;
     exports.MARIADB_CLIENT_COM_MULTI = 2;
@@ -19072,14 +20138,46 @@ var require_mariadb_client = __commonJS({
   }
 });
 
-// ../../node_modules/.pnpm/mysql2@3.24.6_@types+node@22.10.2/node_modules/mysql2/lib/auth_plugins/sha256_password.js
+// ../../node_modules/.pnpm/mysql2@3.26.1_@types+node@22.10.2/node_modules/mysql2/lib/auth_plugins/server_public_key.js
+var require_server_public_key = __commonJS({
+  "../../node_modules/.pnpm/mysql2@3.26.1_@types+node@22.10.2/node_modules/mysql2/lib/auth_plugins/server_public_key.js"(exports, module) {
+    "use strict";
+    function isSecureChannel(connection) {
+      return Boolean(connection.config.ssl || connection.config.socketPath);
+    }
+    function pinnedServerPublicKey(pluginOptions, connection) {
+      return pluginOptions.serverPublicKey || connection.config.serverPublicKey;
+    }
+    function assertPublicKeyRetrievalAllowed(connection, pluginName) {
+      if (isSecureChannel(connection) || connection.config.allowPublicKeyRetrieval) {
+        return;
+      }
+      const err = new Error(
+        `Server requested authentication using ${pluginName}, which needs the server's RSA public key. Retrieving that key over a connection without TLS lets anyone on the network path substitute their own key and recover the password, so it is disabled by default. Connect over TLS (\`ssl\` option), provide the trusted key with the \`serverPublicKey\` option, or set \`allowPublicKeyRetrieval\` to \`true\` to accept this risk.`
+      );
+      err.code = "PUBLIC_KEY_RETRIEVAL_NOT_ALLOWED";
+      err.fatal = true;
+      throw err;
+    }
+    module.exports = {
+      assertPublicKeyRetrievalAllowed,
+      pinnedServerPublicKey
+    };
+  }
+});
+
+// ../../node_modules/.pnpm/mysql2@3.26.1_@types+node@22.10.2/node_modules/mysql2/lib/auth_plugins/sha256_password.js
 var require_sha256_password = __commonJS({
-  "../../node_modules/.pnpm/mysql2@3.24.6_@types+node@22.10.2/node_modules/mysql2/lib/auth_plugins/sha256_password.js"(exports, module) {
+  "../../node_modules/.pnpm/mysql2@3.26.1_@types+node@22.10.2/node_modules/mysql2/lib/auth_plugins/sha256_password.js"(exports, module) {
     "use strict";
     var PLUGIN_NAME = "sha256_password";
     var crypto = __require("crypto");
     var { xorRotating } = require_auth_41();
     var Tls = __require("tls");
+    var {
+      assertPublicKeyRetrievalAllowed,
+      pinnedServerPublicKey
+    } = require_server_public_key();
     var REQUEST_SERVER_KEY_PACKET = Buffer.from([1]);
     var STATE_INITIAL = 0;
     var STATE_WAIT_SERVER_KEY = 1;
@@ -19098,6 +20196,7 @@ var require_sha256_password = __commonJS({
       let state = 0;
       let scramble = null;
       const password = connection.config.password;
+      const serverPublicKey = pinnedServerPublicKey(pluginOptions, connection);
       const authWithKey = (serverKey) => {
         const _password = encrypt(password, scramble, serverKey);
         state = STATE_FINAL;
@@ -19110,9 +20209,10 @@ var require_sha256_password = __commonJS({
               return Buffer.from(`${password}\0`, "utf8");
             }
             scramble = data.slice(0, 20);
-            if (pluginOptions.serverPublicKey) {
-              return authWithKey(pluginOptions.serverPublicKey);
+            if (serverPublicKey) {
+              return authWithKey(serverPublicKey);
             }
+            assertPublicKeyRetrievalAllowed(connection, PLUGIN_NAME);
             state = STATE_WAIT_SERVER_KEY;
             return REQUEST_SERVER_KEY_PACKET;
           case STATE_WAIT_SERVER_KEY:
@@ -19133,13 +20233,17 @@ var require_sha256_password = __commonJS({
   }
 });
 
-// ../../node_modules/.pnpm/mysql2@3.24.6_@types+node@22.10.2/node_modules/mysql2/lib/auth_plugins/caching_sha2_password.js
+// ../../node_modules/.pnpm/mysql2@3.26.1_@types+node@22.10.2/node_modules/mysql2/lib/auth_plugins/caching_sha2_password.js
 var require_caching_sha2_password = __commonJS({
-  "../../node_modules/.pnpm/mysql2@3.24.6_@types+node@22.10.2/node_modules/mysql2/lib/auth_plugins/caching_sha2_password.js"(exports, module) {
+  "../../node_modules/.pnpm/mysql2@3.26.1_@types+node@22.10.2/node_modules/mysql2/lib/auth_plugins/caching_sha2_password.js"(exports, module) {
     "use strict";
     var PLUGIN_NAME = "caching_sha2_password";
     var crypto = __require("crypto");
     var { xor, xorRotating } = require_auth_41();
+    var {
+      assertPublicKeyRetrievalAllowed,
+      pinnedServerPublicKey
+    } = require_server_public_key();
     var REQUEST_SERVER_KEY_PACKET = Buffer.from([2]);
     var FAST_AUTH_SUCCESS_PACKET = Buffer.from([3]);
     var PERFORM_FULL_AUTHENTICATION_PACKET = Buffer.from([4]);
@@ -19176,6 +20280,7 @@ var require_caching_sha2_password = __commonJS({
       let state = 0;
       let scramble = null;
       const password = connection.config.password;
+      const serverPublicKey = pinnedServerPublicKey(pluginOptions, connection);
       const authWithKey = (serverKey) => {
         const _password = encrypt(password, scramble, serverKey);
         state = STATE_FINAL;
@@ -19198,9 +20303,10 @@ var require_caching_sha2_password = __commonJS({
                 state = STATE_FINAL;
                 return Buffer.from(`${password}\0`, "utf8");
               }
-              if (pluginOptions.serverPublicKey) {
-                return authWithKey(pluginOptions.serverPublicKey);
+              if (serverPublicKey) {
+                return authWithKey(serverPublicKey);
               }
+              assertPublicKeyRetrievalAllowed(connection, PLUGIN_NAME);
               state = STATE_WAIT_SERVER_KEY;
               return REQUEST_SERVER_KEY_PACKET;
             }
@@ -19227,9 +20333,9 @@ var require_caching_sha2_password = __commonJS({
   }
 });
 
-// ../../node_modules/.pnpm/mysql2@3.24.6_@types+node@22.10.2/node_modules/mysql2/lib/auth_plugins/mysql_native_password.js
+// ../../node_modules/.pnpm/mysql2@3.26.1_@types+node@22.10.2/node_modules/mysql2/lib/auth_plugins/mysql_native_password.js
 var require_mysql_native_password = __commonJS({
-  "../../node_modules/.pnpm/mysql2@3.24.6_@types+node@22.10.2/node_modules/mysql2/lib/auth_plugins/mysql_native_password.js"(exports, module) {
+  "../../node_modules/.pnpm/mysql2@3.26.1_@types+node@22.10.2/node_modules/mysql2/lib/auth_plugins/mysql_native_password.js"(exports, module) {
     "use strict";
     var auth41 = require_auth_41();
     module.exports = (pluginOptions) => ({ connection, command }) => {
@@ -19258,9 +20364,9 @@ var require_mysql_native_password = __commonJS({
   }
 });
 
-// ../../node_modules/.pnpm/mysql2@3.24.6_@types+node@22.10.2/node_modules/mysql2/lib/auth_plugins/mysql_clear_password.js
+// ../../node_modules/.pnpm/mysql2@3.26.1_@types+node@22.10.2/node_modules/mysql2/lib/auth_plugins/mysql_clear_password.js
 var require_mysql_clear_password = __commonJS({
-  "../../node_modules/.pnpm/mysql2@3.24.6_@types+node@22.10.2/node_modules/mysql2/lib/auth_plugins/mysql_clear_password.js"(exports, module) {
+  "../../node_modules/.pnpm/mysql2@3.26.1_@types+node@22.10.2/node_modules/mysql2/lib/auth_plugins/mysql_clear_password.js"(exports, module) {
     "use strict";
     function bufferFromStr(str) {
       return Buffer.from(`${str}\0`);
@@ -19275,9 +20381,9 @@ var require_mysql_clear_password = __commonJS({
   }
 });
 
-// ../../node_modules/.pnpm/mysql2@3.24.6_@types+node@22.10.2/node_modules/mysql2/lib/commands/auth_switch.js
+// ../../node_modules/.pnpm/mysql2@3.26.1_@types+node@22.10.2/node_modules/mysql2/lib/commands/auth_switch.js
 var require_auth_switch = __commonJS({
-  "../../node_modules/.pnpm/mysql2@3.24.6_@types+node@22.10.2/node_modules/mysql2/lib/commands/auth_switch.js"(exports, module) {
+  "../../node_modules/.pnpm/mysql2@3.26.1_@types+node@22.10.2/node_modules/mysql2/lib/commands/auth_switch.js"(exports, module) {
     "use strict";
     var Packets = require_packets();
     var sha256_password = require_sha256_password();
@@ -19384,9 +20490,9 @@ var require_auth_switch = __commonJS({
   }
 });
 
-// ../../node_modules/.pnpm/mysql2@3.24.6_@types+node@22.10.2/node_modules/mysql2/lib/compressed_protocol.js
+// ../../node_modules/.pnpm/mysql2@3.26.1_@types+node@22.10.2/node_modules/mysql2/lib/compressed_protocol.js
 var require_compressed_protocol = __commonJS({
-  "../../node_modules/.pnpm/mysql2@3.24.6_@types+node@22.10.2/node_modules/mysql2/lib/compressed_protocol.js"(exports, module) {
+  "../../node_modules/.pnpm/mysql2@3.26.1_@types+node@22.10.2/node_modules/mysql2/lib/compressed_protocol.js"(exports, module) {
     "use strict";
     var zlib = __require("zlib");
     var PacketParser = require_packet_parser();
@@ -19416,14 +20522,25 @@ var require_compressed_protocol = __commonJS({
         });
       }
     };
+    function receiveCompressedSequenceId(connection, sequenceId, numPackets) {
+      if (connection._command && sequenceId !== connection.compressedSequenceId) {
+        connection._warnPacketsOutOfOrder(
+          connection.compressedSequenceId,
+          sequenceId
+        );
+        connection.compressedSequenceId = sequenceId;
+      }
+      connection._bumpCompressedSequenceId(numPackets);
+    }
     function handleCompressedPacket(packet) {
       const connection = this;
       const deflatedLength = packet.readInt24();
       const body = packet.readBuffer();
       const numPackets = packet.numPackets;
+      const sequenceId = packet.sequenceId;
       if (!connection.inflateQueue._running) {
         if (deflatedLength === 0) {
-          connection._bumpCompressedSequenceId(numPackets);
+          receiveCompressedSequenceId(connection, sequenceId, numPackets);
           connection._inflatedPacketsParser.execute(body);
           return;
         }
@@ -19435,7 +20552,7 @@ var require_compressed_protocol = __commonJS({
             connection._handleNetworkError(err);
             return;
           }
-          connection._bumpCompressedSequenceId(numPackets);
+          receiveCompressedSequenceId(connection, sequenceId, numPackets);
           connection._inflatedPacketsParser.execute(data);
           return;
         }
@@ -19447,14 +20564,14 @@ var require_compressed_protocol = __commonJS({
               connection._handleNetworkError(err);
               return;
             }
-            connection._bumpCompressedSequenceId(numPackets);
+            receiveCompressedSequenceId(connection, sequenceId, numPackets);
             connection._inflatedPacketsParser.execute(data);
             task.done();
           });
         });
       } else {
         connection.inflateQueue.push((task) => {
-          connection._bumpCompressedSequenceId(numPackets);
+          receiveCompressedSequenceId(connection, sequenceId, numPackets);
           connection._inflatedPacketsParser.execute(body);
           task.done();
         });
@@ -19534,6 +20651,8 @@ var require_compressed_protocol = __commonJS({
       connection._lastWrittenPacketId = 0;
       connection._lastReceivedPacketId = 0;
       connection._handleCompressedPacket = handleCompressedPacket;
+      connection._verifySequenceId = () => {
+      };
       connection._inflatedPacketsParser = new PacketParser((p) => {
         connection.handlePacket(p);
       }, 4);
@@ -19543,6 +20662,11 @@ var require_compressed_protocol = __commonJS({
       }, 7);
       connection.writeUncompressed = connection.write;
       connection.write = writeCompressed;
+      const writePacket = connection.writePacket;
+      connection.writePacket = (packet) => {
+        writePacket.call(connection, packet);
+        connection.sequenceId = connection.compressedSequenceId;
+      };
       connection.inflateQueue = new Queue();
       connection.deflateQueue = new Queue();
     }
@@ -19553,9 +20677,9 @@ var require_compressed_protocol = __commonJS({
   }
 });
 
-// ../../node_modules/.pnpm/mysql2@3.24.6_@types+node@22.10.2/node_modules/mysql2/lib/commands/client_handshake.js
+// ../../node_modules/.pnpm/mysql2@3.26.1_@types+node@22.10.2/node_modules/mysql2/lib/commands/client_handshake.js
 var require_client_handshake = __commonJS({
-  "../../node_modules/.pnpm/mysql2@3.24.6_@types+node@22.10.2/node_modules/mysql2/lib/commands/client_handshake.js"(exports, module) {
+  "../../node_modules/.pnpm/mysql2@3.26.1_@types+node@22.10.2/node_modules/mysql2/lib/commands/client_handshake.js"(exports, module) {
     "use strict";
     var Command = require_command();
     var Packets = require_packets();
@@ -19576,6 +20700,16 @@ var require_client_handshake = __commonJS({
       }
       return res;
     }
+    function insecureDataError() {
+      const err = new Error(
+        "Received unexpected data before the TLS handshake completed"
+      );
+      err.code = "HANDSHAKE_INSECURE_DATA";
+      err.fatal = true;
+      return err;
+    }
+    var SERVER_REQUEST_FLAGS = ClientConstants.FOUND_ROWS | ClientConstants.IGNORE_SPACE | ClientConstants.INTERACTIVE | ClientConstants.LOCAL_FILES | ClientConstants.MULTI_STATEMENTS | ClientConstants.MULTI_RESULTS | ClientConstants.PS_MULTI_RESULTS;
+    var ALWAYS_SENT_FLAGS = ClientConstants.PROTOCOL_41 | SERVER_REQUEST_FLAGS;
     var ClientHandshake = class _ClientHandshake extends Command {
       constructor(clientFlags) {
         super();
@@ -19586,6 +20720,18 @@ var require_client_handshake = __commonJS({
       }
       start() {
         return _ClientHandshake.prototype.handshakeInit;
+      }
+      dropUnsupportedClientFlags(connection) {
+        const supportedFlags = this.handshake.capabilityFlags | ALWAYS_SENT_FLAGS;
+        const droppedFlags = this.clientFlags & ~supportedFlags;
+        if (connection.config.debug && droppedFlags) {
+          console.log(
+            "Dropping client flags the server does not support: flags:%d=(%s)",
+            droppedFlags,
+            flagNames(droppedFlags).join(", ")
+          );
+        }
+        this.clientFlags &= supportedFlags;
       }
       sendSSLRequest(connection) {
         const sslRequest = new Packets.SSLRequest(
@@ -19739,6 +20885,7 @@ var require_client_handshake = __commonJS({
           );
         }
         connection.serverCapabilityFlags = this.handshake.capabilityFlags;
+        this.dropUnsupportedClientFlags(connection);
         connection.serverEncoding = CharsetToEncoding[this.handshake.characterSet];
         connection.connectionId = this.handshake.connectionId;
         connection._isMariaDB = /mariadb/i.test(this.handshake.serverVersion);
@@ -19754,6 +20901,9 @@ var require_client_handshake = __commonJS({
         this.clientFlags = this.clientFlags | multiFactorAuthentication;
         connection.config.compress = connection.config.compress && this.handshake.capabilityFlags & ClientConstants.COMPRESS;
         this.clientFlags = this.clientFlags | connection.config.compress;
+        if (multiFactorAuthentication) {
+          this.authenticationFactor = 1;
+        }
         if (connection.config.ssl) {
           if (!serverSSLSupport) {
             const err = new Error("Server does not support secure connection");
@@ -19771,15 +20921,26 @@ var require_client_handshake = __commonJS({
               this.emit("error", err);
               return;
             }
+            if (connection.packetParser.hasPendingData()) {
+              this.emit("error", insecureDataError());
+              return;
+            }
+            this.next = _ClientHandshake.prototype.handshakeResult;
             this.sendCredentials(connection);
           });
-        } else {
-          this.sendCredentials(connection);
+          return _ClientHandshake.prototype.beforeSecureConnection;
         }
-        if (multiFactorAuthentication) {
-          this.authenticationFactor = 1;
-        }
+        this.sendCredentials(connection);
         return _ClientHandshake.prototype.handshakeResult;
+      }
+      beforeSecureConnection(packet, connection) {
+        const err = insecureDataError();
+        if (this.onResult) {
+          this.onResult(err);
+        } else {
+          this.emit("error", err);
+        }
+        return null;
       }
       handshakeResult(packet, connection) {
         const marker = packet.peekByte();
@@ -19820,6 +20981,10 @@ var require_client_handshake = __commonJS({
           }
           return null;
         }
+        const statusFlags = packet.okStatusFlags();
+        if (statusFlags !== void 0) {
+          connection.serverStatus = statusFlags;
+        }
         if (!connection.authorized) {
           connection.authorized = true;
           if (connection.config.compress) {
@@ -19837,9 +21002,9 @@ var require_client_handshake = __commonJS({
   }
 });
 
-// ../../node_modules/.pnpm/mysql2@3.24.6_@types+node@22.10.2/node_modules/mysql2/lib/commands/server_handshake.js
+// ../../node_modules/.pnpm/mysql2@3.26.1_@types+node@22.10.2/node_modules/mysql2/lib/commands/server_handshake.js
 var require_server_handshake = __commonJS({
-  "../../node_modules/.pnpm/mysql2@3.24.6_@types+node@22.10.2/node_modules/mysql2/lib/commands/server_handshake.js"(exports, module) {
+  "../../node_modules/.pnpm/mysql2@3.26.1_@types+node@22.10.2/node_modules/mysql2/lib/commands/server_handshake.js"(exports, module) {
     "use strict";
     var CommandCode = require_commands();
     var Errors = require_errors();
@@ -19996,9 +21161,9 @@ var require_server_handshake = __commonJS({
   }
 });
 
-// ../../node_modules/.pnpm/mysql2@3.24.6_@types+node@22.10.2/node_modules/mysql2/lib/constants/charsets.js
+// ../../node_modules/.pnpm/mysql2@3.26.1_@types+node@22.10.2/node_modules/mysql2/lib/constants/charsets.js
 var require_charsets = __commonJS({
-  "../../node_modules/.pnpm/mysql2@3.24.6_@types+node@22.10.2/node_modules/mysql2/lib/constants/charsets.js"(exports) {
+  "../../node_modules/.pnpm/mysql2@3.26.1_@types+node@22.10.2/node_modules/mysql2/lib/constants/charsets.js"(exports) {
     "use strict";
     exports.BIG5_CHINESE_CI = 1;
     exports.LATIN2_CZECH_CS = 2;
@@ -20486,9 +21651,9 @@ var require_generate_function = __commonJS({
   }
 });
 
-// ../../node_modules/.pnpm/mysql2@3.24.6_@types+node@22.10.2/node_modules/mysql2/lib/parsers/text_parser.js
+// ../../node_modules/.pnpm/mysql2@3.26.1_@types+node@22.10.2/node_modules/mysql2/lib/parsers/text_parser.js
 var require_text_parser = __commonJS({
-  "../../node_modules/.pnpm/mysql2@3.24.6_@types+node@22.10.2/node_modules/mysql2/lib/parsers/text_parser.js"(exports, module) {
+  "../../node_modules/.pnpm/mysql2@3.26.1_@types+node@22.10.2/node_modules/mysql2/lib/parsers/text_parser.js"(exports, module) {
     "use strict";
     var Types = require_types();
     var Charsets = require_charsets();
@@ -20512,7 +21677,8 @@ var require_text_parser = __commonJS({
       const timezone = options.timezone || config.timezone;
       const dateStrings = options.dateStrings || config.dateStrings;
       if (field.extendedFormat === "json") {
-        return config.jsonStrings ? `packet.readLengthCodedString(${encodingExpr})` : `packet.parseJson(${encodingExpr}, ${supportBigNumbers})`;
+        const jsonEncoding = charset === Charsets.BINARY ? '"utf8"' : encodingExpr;
+        return options.jsonStrings ? `packet.readLengthCodedString(${jsonEncoding})` : `packet.parseJson(${jsonEncoding}, ${supportBigNumbers})`;
       }
       switch (type) {
         case Types.TINY:
@@ -20533,7 +21699,7 @@ var require_text_parser = __commonJS({
           return "packet.readLengthCodedNumber()";
         case Types.DECIMAL:
         case Types.NEWDECIMAL:
-          if (config.decimalNumbers) {
+          if (options.decimalNumbers) {
             return "packet.parseLengthCodedFloat()";
           }
           return 'packet.readLengthCodedString("ascii")';
@@ -20555,7 +21721,7 @@ var require_text_parser = __commonJS({
         case Types.VECTOR:
           return "packet.parseVector()";
         case Types.JSON:
-          return config.jsonStrings ? 'packet.readLengthCodedString("utf8")' : `packet.parseJson("utf8", ${supportBigNumbers})`;
+          return options.jsonStrings ? 'packet.readLengthCodedString("utf8")' : `packet.parseJson("utf8", ${supportBigNumbers})`;
         default:
           if (charset === Charsets.BINARY) {
             return "packet.readLengthCodedBuffer()";
@@ -20564,9 +21730,6 @@ var require_text_parser = __commonJS({
       }
     }
     function compile(fields, options, config) {
-      if (typeof config.typeCast === "function" && typeof options.typeCast !== "function") {
-        options.typeCast = config.typeCast;
-      }
       function wrap(field, _this) {
         return {
           type: typeNames[field.columnType],
@@ -20671,14 +21834,15 @@ var require_text_parser = __commonJS({
   }
 });
 
-// ../../node_modules/.pnpm/mysql2@3.24.6_@types+node@22.10.2/node_modules/mysql2/lib/parsers/static_text_parser.js
+// ../../node_modules/.pnpm/mysql2@3.26.1_@types+node@22.10.2/node_modules/mysql2/lib/parsers/static_text_parser.js
 var require_static_text_parser = __commonJS({
-  "../../node_modules/.pnpm/mysql2@3.24.6_@types+node@22.10.2/node_modules/mysql2/lib/parsers/static_text_parser.js"(exports, module) {
+  "../../node_modules/.pnpm/mysql2@3.26.1_@types+node@22.10.2/node_modules/mysql2/lib/parsers/static_text_parser.js"(exports, module) {
     "use strict";
     var Types = require_types();
     var Charsets = require_charsets();
     var helpers = require_helpers();
     var LocalDate = require_local_date();
+    var effectiveTypeCast = require_effective_type_cast();
     var typeNames = [];
     for (const t in Types) {
       typeNames[Types[t]] = t;
@@ -20701,7 +21865,8 @@ var require_static_text_parser = __commonJS({
       const timezone = options.timezone || config.timezone;
       const dateStrings = options.dateStrings || config.dateStrings;
       if (field.extendedFormat === "json") {
-        return config.jsonStrings ? packet.readLengthCodedString(encoding) : packet.parseJson(encoding, supportBigNumbers);
+        const jsonEncoding = charset === Charsets.BINARY ? "utf8" : encoding;
+        return options.jsonStrings ? packet.readLengthCodedString(jsonEncoding) : packet.parseJson(jsonEncoding, supportBigNumbers);
       }
       switch (type) {
         case Types.TINY:
@@ -20721,7 +21886,7 @@ var require_static_text_parser = __commonJS({
         case Types.NULL:
         case Types.DECIMAL:
         case Types.NEWDECIMAL:
-          if (config.decimalNumbers) {
+          if (options.decimalNumbers) {
             return packet.parseLengthCodedFloat();
           }
           return packet.readLengthCodedString("ascii");
@@ -20743,7 +21908,7 @@ var require_static_text_parser = __commonJS({
         case Types.VECTOR:
           return packet.parseVector();
         case Types.JSON:
-          return config.jsonStrings ? packet.readLengthCodedString("utf8") : packet.parseJson("utf8", supportBigNumbers);
+          return options.jsonStrings ? packet.readLengthCodedString("utf8") : packet.parseJson("utf8", supportBigNumbers);
         default:
           if (charset === Charsets.BINARY) {
             return packet.readLengthCodedBuffer();
@@ -20783,9 +21948,9 @@ var require_static_text_parser = __commonJS({
       return {
         next(packet, fields2, options2) {
           const result = options2.rowsAsArray ? [] : {};
+          const typeCast = effectiveTypeCast(options2, config);
           for (let i = 0; i < fields2.length; i++) {
             const field = fields2[i];
-            const typeCast = options2.typeCast ? options2.typeCast : config.typeCast;
             const next = () => readField({
               packet,
               field,
@@ -20796,7 +21961,7 @@ var require_static_text_parser = __commonJS({
               options: options2
             });
             let value;
-            if (options2.typeCast === false) {
+            if (typeCast === false) {
               value = packet.readLengthCodedBuffer();
             } else if (typeof typeCast === "function") {
               value = typeCast(createTypecastField(field, packet), next);
@@ -20825,12 +21990,12 @@ var require_static_text_parser = __commonJS({
   }
 });
 
-// ../../node_modules/.pnpm/mysql2@3.24.6_@types+node@22.10.2/node_modules/mysql2/package.json
+// ../../node_modules/.pnpm/mysql2@3.26.1_@types+node@22.10.2/node_modules/mysql2/package.json
 var require_package = __commonJS({
-  "../../node_modules/.pnpm/mysql2@3.24.6_@types+node@22.10.2/node_modules/mysql2/package.json"(exports, module) {
+  "../../node_modules/.pnpm/mysql2@3.26.1_@types+node@22.10.2/node_modules/mysql2/package.json"(exports, module) {
     module.exports = {
       name: "mysql2",
-      version: "3.24.6",
+      version: "3.26.1",
       description: "fast mysql driver. Implements core protocol, prepared statements, ssl and compression in native JS",
       main: "index.js",
       typings: "typings/mysql/index",
@@ -20856,7 +22021,8 @@ var require_package = __commonJS({
         "src:test:bun": "npm run src:build && tsx tools/src/prepare-tests.mts && bun poku --config=tools/src/poku.config.mts",
         "src:test:deno": "npm run src:build && tsx tools/src/prepare-tests.mts && deno run -A npm:poku --config=tools/src/poku.config.mts",
         benchmark: "node ./benchmarks/benchmark.js",
-        "wait-port": "wait-on"
+        "wait-port": "wait-on",
+        checkout: "bash scripts/checkout.sh"
       },
       repository: {
         type: "git",
@@ -20892,31 +22058,36 @@ var require_package = __commonJS({
         "generate-function": "^2.3.1",
         "iconv-lite": "^0.7.3",
         long: "^5.3.2",
-        "lru.min": "^1.1.4",
-        "named-placeholders": "^1.1.6",
-        "sql-escaper": "^1.5.1"
+        "lru.min": "^1.1.5",
+        "sql-escaper": "^1.10.0"
       },
       peerDependencies: {
         "@types/node": ">= 8"
       },
       devDependencies: {
-        "@biomejs/biome": "^2.5.7",
+        "@biomejs/biome": "^2.6.8",
         "@ianvs/prettier-plugin-sort-imports": "^4.7.1",
         "@pokujs/multi-suite": "^1.0.2",
         "@rollup/plugin-commonjs": "^29.0.3",
         "@rollup/plugin-json": "^6.1.0",
         "@rollup/plugin-node-resolve": "^16.0.3",
-        "@types/node": "^26.2.0",
+        "@types/node": "^26.6.6",
         "assert-diff": "^3.0.4",
         benchmark: "^2.1.4",
         c8: "^12.0.0",
         "error-stack-parser": "^2.1.4",
         poku: "^4.5.0",
         portfinder: "^1.0.38",
-        prettier: "^3.9.6",
-        rollup: "^4.62.4",
-        tsx: "^4.23.11",
+        prettier: "^3.10.1",
+        rollup: "^4.68.4",
+        tsx: "^4.23.15",
         typescript: "^7.0.2"
+      },
+      overrides: {
+        "test-exclude": {
+          glob: "^14.0.7",
+          minimatch: "^11.0.9"
+        }
       }
     };
   }
@@ -21083,9 +22254,9 @@ var require_lib6 = __commonJS({
   }
 });
 
-// ../../node_modules/.pnpm/mysql2@3.24.6_@types+node@22.10.2/node_modules/mysql2/lib/constants/ssl_profiles.js
+// ../../node_modules/.pnpm/mysql2@3.26.1_@types+node@22.10.2/node_modules/mysql2/lib/constants/ssl_profiles.js
 var require_ssl_profiles = __commonJS({
-  "../../node_modules/.pnpm/mysql2@3.24.6_@types+node@22.10.2/node_modules/mysql2/lib/constants/ssl_profiles.js"(exports) {
+  "../../node_modules/.pnpm/mysql2@3.26.1_@types+node@22.10.2/node_modules/mysql2/lib/constants/ssl_profiles.js"(exports) {
     "use strict";
     var awsCaBundle = require_lib6();
     exports["Amazon RDS"] = {
@@ -21094,15 +22265,24 @@ var require_ssl_profiles = __commonJS({
   }
 });
 
-// ../../node_modules/.pnpm/mysql2@3.24.6_@types+node@22.10.2/node_modules/mysql2/lib/connection_config.js
+// ../../node_modules/.pnpm/mysql2@3.26.1_@types+node@22.10.2/node_modules/mysql2/lib/connection_config.js
 var require_connection_config = __commonJS({
-  "../../node_modules/.pnpm/mysql2@3.24.6_@types+node@22.10.2/node_modules/mysql2/lib/connection_config.js"(exports, module) {
+  "../../node_modules/.pnpm/mysql2@3.26.1_@types+node@22.10.2/node_modules/mysql2/lib/connection_config.js"(exports, module) {
     "use strict";
     var { URL: URL2 } = __require("url");
     var ClientConstants = require_client3();
     var Charsets = require_charsets();
+    var CharsetToEncoding = require_charset_encodings();
     var { version } = require_package();
     var SSLProfiles = null;
+    var unsupportedCharsets = /* @__PURE__ */ new Set([
+      "armscii8",
+      "dec8",
+      "eucjpms",
+      "geostd8",
+      "keybcs2",
+      "swe7"
+    ]);
     var validOptions = {
       authPlugins: 1,
       authSwitchHandler: 1,
@@ -21128,6 +22308,7 @@ var require_connection_config = __commonJS({
       multipleStatements: 1,
       namedPlaceholders: 1,
       nestTables: 1,
+      noBackslashEscapes: 1,
       password: 1,
       // with multi-factor authentication, the main password (used for the first
       // authentication factor) can be provided via password1
@@ -21151,6 +22332,8 @@ var require_connection_config = __commonJS({
       user: 1,
       disableEval: 1,
       enableCleartextPlugin: 1,
+      allowPublicKeyRetrieval: 1,
+      serverPublicKey: 1,
       // These options are used for Pool
       connectionLimit: 1,
       maxIdle: 1,
@@ -21204,6 +22387,7 @@ var require_connection_config = __commonJS({
         this.debug = options.debug;
         this.trace = options.trace !== false;
         this.stringifyObjects = options.stringifyObjects || false;
+        this.noBackslashEscapes = options.noBackslashEscapes || false;
         this.enableKeepAlive = options.enableKeepAlive !== false;
         this.keepAliveInitialDelay = options.keepAliveInitialDelay;
         if (options.timezone && !/^(?:local|Z|[ +-]\d\d:\d\d)$/.test(options.timezone)) {
@@ -21223,7 +22407,15 @@ var require_connection_config = __commonJS({
         this.nestTables = options.nestTables === void 0 ? void 0 : options.nestTables;
         this.typeCast = options.typeCast === void 0 ? true : options.typeCast;
         this.disableEval = Boolean(options.disableEval);
-        this.enableCleartextPlugin = Boolean(options.enableCleartextPlugin);
+        this.enableCleartextPlugin = _ConnectionConfig.parseSecurityFlag(
+          "enableCleartextPlugin",
+          options.enableCleartextPlugin
+        );
+        this.allowPublicKeyRetrieval = _ConnectionConfig.parseSecurityFlag(
+          "allowPublicKeyRetrieval",
+          options.allowPublicKeyRetrieval
+        );
+        this.serverPublicKey = options.serverPublicKey || void 0;
         if (this.timezone[0] === " ") {
           this.timezone = `+${this.timezone.slice(1)}`;
         }
@@ -21237,6 +22429,7 @@ var require_connection_config = __commonJS({
         }
         this.maxPacketSize = 0;
         this.charsetNumber = options.charset ? _ConnectionConfig.getCharsetNumber(options.charset) : options.charsetNumber || Charsets.UTF8MB4_UNICODE_CI;
+        _ConnectionConfig.assertSupportedCharset(this.charsetNumber);
         this.compress = options.compress || false;
         this.authPlugins = options.authPlugins;
         this.authSwitchHandler = options.authSwitchHandler;
@@ -21252,7 +22445,11 @@ var require_connection_config = __commonJS({
           ...defaultConnectAttributes,
           ...options.connectAttributes || {}
         };
-        this.maxPreparedStatements = options.maxPreparedStatements || 16e3;
+        const { maxPreparedStatements = 16e3 } = options;
+        if (!Number.isInteger(maxPreparedStatements) || maxPreparedStatements < 1) {
+          throw new TypeError("maxPreparedStatements must be a positive integer");
+        }
+        this.maxPreparedStatements = maxPreparedStatements;
         this.jsonStrings = options.jsonStrings || false;
         this.gracefulEnd = options.gracefulEnd || false;
       }
@@ -21288,6 +22485,7 @@ var require_connection_config = __commonJS({
           debug: config.debug,
           trace: config.trace,
           stringifyObjects: config.stringifyObjects,
+          noBackslashEscapes: config.noBackslashEscapes,
           enableKeepAlive: config.enableKeepAlive,
           keepAliveInitialDelay: config.keepAliveInitialDelay,
           timezone: config.timezone,
@@ -21301,6 +22499,8 @@ var require_connection_config = __commonJS({
           typeCast: config.typeCast,
           disableEval: config.disableEval,
           enableCleartextPlugin: config.enableCleartextPlugin,
+          allowPublicKeyRetrieval: config.allowPublicKeyRetrieval,
+          serverPublicKey: config.serverPublicKey,
           maxPacketSize: config.maxPacketSize,
           charsetNumber: config.charsetNumber,
           compress: config.compress,
@@ -21314,10 +22514,21 @@ var require_connection_config = __commonJS({
         };
         return Object.assign(options, overrides);
       }
+      static parseSecurityFlag(name, value) {
+        if (value === true || value === "true") {
+          return true;
+        }
+        if (value === false || value === "false" || value === void 0 || value === null) {
+          return false;
+        }
+        throw new TypeError(
+          `The \`${name}\` option must be a boolean or the string 'true' or 'false', received ${typeof value}`
+        );
+      }
       static mergeFlags(default_flags, user_flags) {
         let flags = 0, i;
         if (!Array.isArray(user_flags)) {
-          user_flags = String(user_flags || "").toUpperCase().split(/\s*,+\s*/);
+          user_flags = String(user_flags || "").toUpperCase().split(",").map((flag) => flag.trim());
         }
         for (i in default_flags) {
           if (user_flags.indexOf(`-${default_flags[i]}`) >= 0) {
@@ -21364,21 +22575,28 @@ var require_connection_config = __commonJS({
         return defaultFlags;
       }
       static getCharsetNumber(charset) {
-        const num = Charsets[charset.toUpperCase()];
-        if (num === void 0) {
+        const key = charset.toUpperCase();
+        if (!Object.prototype.hasOwnProperty.call(Charsets, key)) {
           throw new TypeError(`Unknown charset '${charset}'`);
         }
-        return num;
+        return Charsets[key];
+      }
+      static assertSupportedCharset(charsetNumber) {
+        const charset = CharsetToEncoding[charsetNumber];
+        if (unsupportedCharsets.has(charset)) {
+          throw new TypeError(
+            `Unsupported charset '${charset}': use a connection charset such as UTF8MB4, the server converts ${charset} columns itself`
+          );
+        }
       }
       static getSSLProfile(name) {
         if (!SSLProfiles) {
           SSLProfiles = require_ssl_profiles();
         }
-        const ssl = SSLProfiles[name];
-        if (ssl === void 0) {
+        if (!Object.prototype.hasOwnProperty.call(SSLProfiles, name)) {
           throw new TypeError(`Unknown SSL profile '${name}'`);
         }
-        return ssl;
+        return SSLProfiles[name];
       }
       static parseUrl(url) {
         const parsedUrl = new URL2(url);
@@ -21409,9 +22627,9 @@ var require_connection_config = __commonJS({
   }
 });
 
-// ../../node_modules/.pnpm/mysql2@3.24.6_@types+node@22.10.2/node_modules/mysql2/lib/commands/query.js
+// ../../node_modules/.pnpm/mysql2@3.26.1_@types+node@22.10.2/node_modules/mysql2/lib/commands/query.js
 var require_query4 = __commonJS({
-  "../../node_modules/.pnpm/mysql2@3.24.6_@types+node@22.10.2/node_modules/mysql2/lib/commands/query.js"(exports, module) {
+  "../../node_modules/.pnpm/mysql2@3.26.1_@types+node@22.10.2/node_modules/mysql2/lib/commands/query.js"(exports, module) {
     "use strict";
     var process2 = __require("process");
     var Timers = __require("timers");
@@ -21423,6 +22641,8 @@ var require_query4 = __commonJS({
     var ServerStatus = require_server_status();
     var ConnectionConfig = require_connection_config();
     var createEmptyPacket = () => new Packets.Packet(0, Buffer.allocUnsafe(4), 0, 4);
+    var ignoreLateStreamError = () => {
+    };
     var Query = class _Query extends Command {
       constructor(options, callback) {
         super();
@@ -21438,17 +22658,23 @@ var require_query4 = __commonJS({
         this.queryTimeout = null;
         this._fieldCount = 0;
         this._rowParser = null;
+        this._rowError = null;
         this._fields = [];
         this._rows = [];
         this._currentRows = null;
         this._currentFields = null;
         this._receivedFieldsCount = 0;
         this._resultIndex = 0;
-        this._localStream = null;
-        this._unpipeStream = function() {
+        this._localStreamResult = null;
+        this._releaseStream = function() {
         };
         this._streamFactory = options.infileStreamFactory;
         this._connection = null;
+        this._formattedSql = null;
+        this._formatSqlMode = null;
+        this._sqlForOtherMode = null;
+        this._sqlForOtherModeError = null;
+        this._traceContext = null;
       }
       then() {
         const err = "You have tried to call .then(), .catch(), or invoked await on the result of query that is not a promise, which is a programming error. Try calling con.promise().query(), or require('mysql2/promise') instead of 'mysql2' for a promise-compatible version of the query interface. To learn how to use async/await or Promises check out documentation at https://sidorares.github.io/node-mysql2/docs#using-promise-wrapper, or the mysql2 documentation at https://sidorares.github.io/node-mysql2/docs/documentation/promise-wrapper";
@@ -21456,6 +22682,16 @@ var require_query4 = __commonJS({
         throw new Error(err);
       }
       start(_packet, connection) {
+        if (this._isFormattedForAnotherSqlMode(connection)) {
+          if (this._sqlForOtherModeError !== null) {
+            return this._failUnsent(this._sqlForOtherModeError);
+          }
+          this.sql = this._sqlForOtherMode;
+          if (this._traceContext !== null) {
+            this._traceContext.query = this.sql;
+          }
+        }
+        this._sqlForOtherMode = null;
         if (connection.config.debug) {
           console.log("        Sending query command: %s", this.sql);
         }
@@ -21475,14 +22711,40 @@ var require_query4 = __commonJS({
         connection.writePacket(cmdPacket.toPacket(1));
         return _Query.prototype.resultsetHeader;
       }
+      _isFormattedForAnotherSqlMode(connection) {
+        return (this._sqlForOtherMode !== null || this._sqlForOtherModeError !== null) && this.sql === this._formattedSql && this._formatSqlMode !== connection._sqlMode();
+      }
+      _failUnsent(error) {
+        if (this.onResult) {
+          this.onResult(error);
+        } else {
+          this.emit("error", error);
+        }
+        return null;
+      }
       done() {
-        this._unpipeStream();
         if (this.timeout && !this.queryTimeout) {
           return null;
         }
         if (this.queryTimeout) {
           Timers.clearTimeout(this.queryTimeout);
           this.queryTimeout = null;
+        }
+        if (this._rowError) {
+          if (this.onResult) {
+            this.onResult(this._rowError);
+          } else {
+            this.emit("error", this._rowError);
+          }
+          return null;
+        }
+        if (this._localStreamError) {
+          if (this.onResult) {
+            this.onResult(this._localStreamError, this._localStreamResult);
+          } else {
+            this.emit("error", this._localStreamError);
+          }
+          return null;
         }
         if (this.onResult) {
           let rows2, fields;
@@ -21505,19 +22767,22 @@ var require_query4 = __commonJS({
         }
         return null;
       }
+      // the server keeps sending its response after a failure, so the command
+      // reads it to the end, reporting nothing more from it, and done() reports
+      // the failure
+      _failed() {
+        return Boolean(this._rowError || this._localStreamError);
+      }
       doneInsert(rs) {
-        if (this._localStreamError) {
-          if (this.onResult) {
-            this.onResult(this._localStreamError, rs);
-          } else {
-            this.emit("error", this._localStreamError);
-          }
-          return null;
+        if (this._localStreamError && !this._localStreamResult) {
+          this._localStreamResult = rs;
         }
         this._rows.push(rs);
         this._fields.push(void 0);
-        this.emit("fields", void 0);
-        this.emit("result", rs);
+        if (!this._failed()) {
+          this.emit("fields", void 0);
+          this.emit("result", rs);
+        }
         if (rs.serverStatus & ServerStatus.SERVER_MORE_RESULTS_EXISTS) {
           this._resultIndex++;
           return this.resultsetHeader;
@@ -21546,53 +22811,80 @@ var require_query4 = __commonJS({
         return this.readField;
       }
       _streamLocalInfile(connection, path2) {
-        if (this._streamFactory) {
-          this._localStream = this._streamFactory(path2);
-        } else {
+        if (this._failed()) {
+          connection.writePacket(createEmptyPacket());
+          return this.infileOk;
+        }
+        if (!this._streamFactory) {
           this._localStreamError = new Error(
             `As a result of LOCAL INFILE command server wants to read ${path2} file, but as of v2.0 you must provide streamFactory option returning ReadStream.`
           );
           connection.writePacket(createEmptyPacket());
           return this.infileOk;
         }
-        const onConnectionError = () => {
-          this._unpipeStream();
-        };
+        const stream = this._streamFactory(path2);
         const onDrain = () => {
-          this._localStream.resume();
+          stream.resume();
         };
         const onPause = () => {
-          this._localStream.pause();
+          stream.pause();
+        };
+        const writeUnlessFailed = (packet) => {
+          if (connection._fatalError) {
+            releaseStream();
+            return;
+          }
+          connection.writePacket(packet);
         };
         const onData = function(data) {
           const dataWithHeader = Buffer.allocUnsafe(data.length + 4);
           data.copy(dataWithHeader, 4);
-          connection.writePacket(
+          writeUnlessFailed(
             new Packets.Packet(0, dataWithHeader, 0, dataWithHeader.length)
           );
         };
+        let terminated = false;
         const onEnd = () => {
-          connection.removeListener("error", onConnectionError);
-          connection.writePacket(createEmptyPacket());
+          if (terminated) {
+            return;
+          }
+          terminated = true;
+          connection.removeListener("error", releaseStream);
+          writeUnlessFailed(createEmptyPacket());
         };
         const onError = (err) => {
+          if (terminated) {
+            return;
+          }
+          terminated = true;
           this._localStreamError = err;
-          connection.removeListener("error", onConnectionError);
-          connection.writePacket(createEmptyPacket());
+          stream.removeListener("data", onData);
+          connection.removeListener("error", releaseStream);
+          writeUnlessFailed(createEmptyPacket());
         };
-        this._unpipeStream = () => {
+        const releaseStream = () => {
+          this._releaseStream = () => {
+          };
+          this.removeListener("end", releaseStream);
+          connection.stream.removeListener("close", releaseStream);
           connection.stream.removeListener("pause", onPause);
           connection.stream.removeListener("drain", onDrain);
-          this._localStream.removeListener("data", onData);
-          this._localStream.removeListener("end", onEnd);
-          this._localStream.removeListener("error", onError);
+          connection.removeListener("error", releaseStream);
+          stream.removeListener("data", onData);
+          stream.removeListener("end", onEnd);
+          stream.removeListener("error", onError);
+          stream.removeListener("error", ignoreLateStreamError);
+          stream.on("error", ignoreLateStreamError);
         };
+        stream.on("data", onData);
+        stream.on("end", onEnd);
+        stream.on("error", onError);
+        this._releaseStream = releaseStream;
+        this.once("end", releaseStream);
+        connection.stream.once("close", releaseStream);
         connection.stream.on("pause", onPause);
         connection.stream.on("drain", onDrain);
-        this._localStream.on("data", onData);
-        this._localStream.on("end", onEnd);
-        this._localStream.on("error", onError);
-        connection.once("error", onConnectionError);
+        connection.once("error", releaseStream);
         return this.infileOk;
       }
       readField(packet, connection) {
@@ -21613,7 +22905,9 @@ var require_query4 = __commonJS({
         }
         if (this._receivedFieldsCount === this._fieldCount) {
           const fields = this._fields[this._resultIndex];
-          this.emit("fields", fields);
+          if (!this._failed()) {
+            this.emit("fields", fields);
+          }
           if (this.options.disableEval) {
             this._rowParser = staticParser(fields, this.options, connection.config);
           } else {
@@ -21633,9 +22927,10 @@ var require_query4 = __commonJS({
         }
         return this.row;
       }
-      row(packet, _connection) {
+      row(packet, connection) {
         if (packet.isEOF()) {
           const status = packet.eofStatusFlags();
+          connection.serverStatus = status;
           const moreResults = status & ServerStatus.SERVER_MORE_RESULTS_EXISTS;
           if (moreResults) {
             this._resultIndex++;
@@ -21643,12 +22938,15 @@ var require_query4 = __commonJS({
           }
           return this.done();
         }
+        if (this._failed()) {
+          return _Query.prototype.row;
+        }
         let row;
         try {
           row = this._rowParser.next(packet, this._currentFields, this.options);
         } catch (err) {
-          this._localStreamError = err;
-          return this.doneInsert(null);
+          this._rowError = err || new Error("Row parsing failed");
+          return _Query.prototype.row;
         }
         if (this.onResult) {
           this._currentRows.push(row);
@@ -21659,6 +22957,7 @@ var require_query4 = __commonJS({
       }
       infileOk(packet, connection) {
         const rs = new Packets.ResultSetHeader(packet, connection);
+        this._releaseStream();
         return this.doneInsert(rs);
       }
       stream(options) {
@@ -21736,9 +23035,9 @@ var require_query4 = __commonJS({
   }
 });
 
-// ../../node_modules/.pnpm/mysql2@3.24.6_@types+node@22.10.2/node_modules/mysql2/lib/commands/close_statement.js
+// ../../node_modules/.pnpm/mysql2@3.26.1_@types+node@22.10.2/node_modules/mysql2/lib/commands/close_statement.js
 var require_close_statement2 = __commonJS({
-  "../../node_modules/.pnpm/mysql2@3.24.6_@types+node@22.10.2/node_modules/mysql2/lib/commands/close_statement.js"(exports, module) {
+  "../../node_modules/.pnpm/mysql2@3.26.1_@types+node@22.10.2/node_modules/mysql2/lib/commands/close_statement.js"(exports, module) {
     "use strict";
     var Command = require_command();
     var Packets = require_packets();
@@ -21756,9 +23055,35 @@ var require_close_statement2 = __commonJS({
   }
 });
 
-// ../../node_modules/.pnpm/mysql2@3.24.6_@types+node@22.10.2/node_modules/mysql2/lib/parsers/binary_parser.js
+// ../../node_modules/.pnpm/mysql2@3.26.1_@types+node@22.10.2/node_modules/mysql2/lib/parsers/raw_binary_value.js
+var require_raw_binary_value = __commonJS({
+  "../../node_modules/.pnpm/mysql2@3.26.1_@types+node@22.10.2/node_modules/mysql2/lib/parsers/raw_binary_value.js"(exports, module) {
+    "use strict";
+    var Types = require_types();
+    var fixedWidths = /* @__PURE__ */ new Map([
+      [Types.TINY, 1],
+      [Types.SHORT, 2],
+      [Types.YEAR, 2],
+      [Types.INT24, 4],
+      [Types.LONG, 4],
+      [Types.FLOAT, 4],
+      [Types.LONGLONG, 8],
+      [Types.DOUBLE, 8]
+    ]);
+    function fixedBinaryWidth(columnType) {
+      return fixedWidths.get(columnType);
+    }
+    function readRawBinaryValue(packet, columnType) {
+      const width = fixedBinaryWidth(columnType);
+      return width === void 0 ? packet.readLengthCodedBuffer() : packet.readBuffer(width);
+    }
+    module.exports = { fixedBinaryWidth, readRawBinaryValue };
+  }
+});
+
+// ../../node_modules/.pnpm/mysql2@3.26.1_@types+node@22.10.2/node_modules/mysql2/lib/parsers/binary_parser.js
 var require_binary_parser = __commonJS({
-  "../../node_modules/.pnpm/mysql2@3.24.6_@types+node@22.10.2/node_modules/mysql2/lib/parsers/binary_parser.js"(exports, module) {
+  "../../node_modules/.pnpm/mysql2@3.26.1_@types+node@22.10.2/node_modules/mysql2/lib/parsers/binary_parser.js"(exports, module) {
     "use strict";
     var FieldFlags = require_field_flags();
     var Charsets = require_charsets();
@@ -21767,6 +23092,7 @@ var require_binary_parser = __commonJS({
     var genFunc = require_generate_function();
     var parserCache = require_parser_cache();
     var LocalDate = require_local_date();
+    var { fixedBinaryWidth } = require_raw_binary_value();
     var typeNames = [];
     for (const t in Types) {
       typeNames[Types[t]] = t;
@@ -21782,7 +23108,8 @@ var require_binary_parser = __commonJS({
       const dateStrings = options.dateStrings || config.dateStrings;
       const unsigned = field.flags & FieldFlags.UNSIGNED;
       if (field.extendedFormat === "json") {
-        return config.jsonStrings ? `packet.readLengthCodedString(fields[${fieldNum}].encoding)` : `packet.parseJson(fields[${fieldNum}].encoding, ${supportBigNumbers});`;
+        const jsonEncoding = field.characterSet === Charsets.BINARY ? '"utf8"' : `fields[${fieldNum}].encoding`;
+        return options.jsonStrings ? `packet.readLengthCodedString(${jsonEncoding})` : `packet.parseJson(${jsonEncoding}, ${supportBigNumbers});`;
       }
       switch (field.columnType) {
         case Types.TINY:
@@ -21809,10 +23136,10 @@ var require_binary_parser = __commonJS({
           }
           return `packet.readDateTime(${helpers.srcEscape(timezone)});`;
         case Types.TIME:
-          return "packet.readTimeString()";
+          return `packet.readTimeString(false, ${parseInt(field.decimals, 10)})`;
         case Types.DECIMAL:
         case Types.NEWDECIMAL:
-          if (config.decimalNumbers) {
+          if (options.decimalNumbers) {
             return "packet.parseLengthCodedFloat();";
           }
           return 'packet.readLengthCodedString("ascii");';
@@ -21821,7 +23148,7 @@ var require_binary_parser = __commonJS({
         case Types.VECTOR:
           return "packet.parseVector()";
         case Types.JSON:
-          return config.jsonStrings ? 'packet.readLengthCodedString("utf8")' : `packet.parseJson("utf8", ${supportBigNumbers});`;
+          return options.jsonStrings ? 'packet.readLengthCodedString("utf8")' : `packet.parseJson("utf8", ${supportBigNumbers});`;
         case Types.LONGLONG:
           if (!supportBigNumbers) {
             return unsigned ? "packet.readInt64JSNumber();" : "packet.readSInt64JSNumber();";
@@ -21851,10 +23178,11 @@ var require_binary_parser = __commonJS({
           name: field.name
         };
       }
-      function wrap(field, packet) {
+      function wrap(field, row) {
         return {
           ...fieldMetadata(field),
           string: function(encoding = field.encoding) {
+            const packet = row.packet;
             if (field.columnType === Types.JSON && encoding === field.encoding) {
               console.warn(
                 `typeCast: JSON column "${field.name}" is interpreted as BINARY by default, recommended to manually set utf8 encoding: \`field.string("utf8")\``
@@ -21874,15 +23202,15 @@ var require_binary_parser = __commonJS({
               return String(unsigned ? packet.readInt8() : packet.readSInt8());
             }
             if (field.columnType === Types.TIME) {
-              return packet.readTimeString();
+              return packet.readTimeString(false, parseInt(field.decimals, 10));
             }
             return packet.readLengthCodedString(encoding);
           },
           buffer: function() {
-            return packet.readLengthCodedBuffer();
+            return row.packet.readLengthCodedBuffer();
           },
           geometry: function() {
-            return packet.parseGeometryValue();
+            return row.packet.parseGeometryValue();
           }
         };
       }
@@ -21902,19 +23230,26 @@ var require_binary_parser = __commonJS({
       }
       parserFn("(function(){");
       parserFn("return class BinaryRow {");
-      parserFn("constructor() {");
+      parserFn("constructor(fields) {");
       if (fields.some((field) => LocalDate.usesLocalDate(field, options, config))) {
         parserFn("LocalDate.checkTimezone();");
       }
+      if (typeof options.typeCast === "function") {
+        parserFn("this.packet = null;");
+        for (let i = 0; i < fields.length; ++i) {
+          parserFn(`this.wrap${i} = wrap(fields[${i}], this);`);
+          parserFn(`this.nullWrap${i} = wrapNull(fields[${i}]);`);
+        }
+      }
       parserFn("}");
       parserFn("next(packet, fields, options) {");
+      if (typeof options.typeCast === "function") {
+        parserFn("this.packet = packet;");
+      }
       if (options.rowsAsArray) {
         parserFn(`const result = new Array(${fields.length});`);
       } else {
         parserFn("const result = {};");
-      }
-      if (typeof config.typeCast === "function" && typeof options.typeCast !== "function") {
-        options.typeCast = config.typeCast;
       }
       parserFn("packet.readInt8();");
       for (let i = 0; i < nullBitmapLength; ++i) {
@@ -21940,24 +23275,23 @@ var require_binary_parser = __commonJS({
         }
         parserFn(`if (nullBitmaskByte${nullByteIndex} & ${currentFieldNullBit}) {`);
         if (typeof options.typeCast === "function") {
-          const nullWrapperVar = `nullWrapper${i}`;
-          parserFn(`const ${nullWrapperVar} = wrapNull(fields[${i}]);`);
           parserFn(
-            `${lvalue} = options.typeCast(${nullWrapperVar}, function() { return null; });`
+            `${lvalue} = options.typeCast(this.nullWrap${i}, function() { return null; });`
           );
         } else {
           parserFn(`${lvalue} = null;`);
         }
         parserFn("} else {");
         if (options.typeCast === false) {
-          parserFn(`${lvalue} = packet.readLengthCodedBuffer();`);
+          const width = fixedBinaryWidth(fields[i].columnType);
+          parserFn(
+            width === void 0 ? `${lvalue} = packet.readLengthCodedBuffer();` : `${lvalue} = packet.readBuffer(${width});`
+          );
         } else {
           const readCode = readCodeFor(fields[i], config, options, i);
           if (typeof options.typeCast === "function") {
-            const fieldWrapperVar = `fieldWrapper${i}`;
-            parserFn(`const ${fieldWrapperVar} = wrap(fields[${i}], packet);`);
             parserFn(
-              `${lvalue} = options.typeCast(${fieldWrapperVar}, function() { return ${readCode} });`
+              `${lvalue} = options.typeCast(this.wrap${i}, function() { return ${readCode} });`
             );
           } else {
             parserFn(`${lvalue} = ${readCode};`);
@@ -21988,15 +23322,17 @@ var require_binary_parser = __commonJS({
   }
 });
 
-// ../../node_modules/.pnpm/mysql2@3.24.6_@types+node@22.10.2/node_modules/mysql2/lib/parsers/static_binary_parser.js
+// ../../node_modules/.pnpm/mysql2@3.26.1_@types+node@22.10.2/node_modules/mysql2/lib/parsers/static_binary_parser.js
 var require_static_binary_parser = __commonJS({
-  "../../node_modules/.pnpm/mysql2@3.24.6_@types+node@22.10.2/node_modules/mysql2/lib/parsers/static_binary_parser.js"(exports, module) {
+  "../../node_modules/.pnpm/mysql2@3.26.1_@types+node@22.10.2/node_modules/mysql2/lib/parsers/static_binary_parser.js"(exports, module) {
     "use strict";
     var FieldFlags = require_field_flags();
     var Charsets = require_charsets();
     var Types = require_types();
     var helpers = require_helpers();
     var LocalDate = require_local_date();
+    var effectiveTypeCast = require_effective_type_cast();
+    var { readRawBinaryValue } = require_raw_binary_value();
     var typeNames = [];
     for (const t in Types) {
       typeNames[Types[t]] = t;
@@ -22016,7 +23352,8 @@ var require_static_binary_parser = __commonJS({
         const dateStrings = options.dateStrings || config2.dateStrings;
         const unsigned = field.flags & FieldFlags.UNSIGNED;
         if (field.extendedFormat === "json") {
-          return config2.jsonStrings ? packet.readLengthCodedString(field.encoding) : packet.parseJson(field.encoding, supportBigNumbers);
+          const jsonEncoding = field.characterSet === Charsets.BINARY ? "utf8" : field.encoding;
+          return options.jsonStrings ? packet.readLengthCodedString(jsonEncoding) : packet.parseJson(jsonEncoding, supportBigNumbers);
         }
         switch (field.columnType) {
           case Types.TINY:
@@ -22044,16 +23381,16 @@ var require_static_binary_parser = __commonJS({
               field.columnType
             ) : packet.readDateTime(timezone);
           case Types.TIME:
-            return packet.readTimeString();
+            return packet.readTimeString(false, parseInt(field.decimals, 10));
           case Types.DECIMAL:
           case Types.NEWDECIMAL:
-            return config2.decimalNumbers ? packet.parseLengthCodedFloat() : packet.readLengthCodedString("ascii");
+            return options.decimalNumbers ? packet.parseLengthCodedFloat() : packet.readLengthCodedString("ascii");
           case Types.GEOMETRY:
             return packet.parseGeometryValue();
           case Types.VECTOR:
             return packet.parseVector();
           case Types.JSON:
-            return config2.jsonStrings ? packet.readLengthCodedString("utf8") : packet.parseJson("utf8", supportBigNumbers);
+            return options.jsonStrings ? packet.readLengthCodedString("utf8") : packet.parseJson("utf8", supportBigNumbers);
           case Types.LONGLONG:
             if (!supportBigNumbers)
               return unsigned ? packet.readInt64JSNumber() : packet.readSInt64JSNumber();
@@ -22093,16 +23430,16 @@ var require_static_binary_parser = __commonJS({
             nullBitmaskBytes[i] = packet.readInt8();
           }
           const result = options.rowsAsArray ? new Array(fields2.length) : {};
+          const typeCast = effectiveTypeCast(options, config);
           let currentFieldNullBit = 4;
           let nullByteIndex = 0;
           for (let i = 0; i < fields2.length; i++) {
             const field = fields2[i];
-            const typeCast = options.typeCast !== void 0 ? options.typeCast : config.typeCast;
             let value;
             if (nullBitmaskBytes[nullByteIndex] & currentFieldNullBit) {
               value = typeof typeCast === "function" ? typeCast(wrapNull(field), () => null) : null;
-            } else if (options.typeCast === false) {
-              value = packet.readLengthCodedBuffer();
+            } else if (typeCast === false) {
+              value = readRawBinaryValue(packet, field.columnType);
             } else {
               const next = () => readCode(field, config, options, i, packet);
               value = typeof typeCast === "function" ? typeCast(
@@ -22139,7 +23476,10 @@ var require_static_binary_parser = __commonJS({
                       );
                     }
                     if (field.columnType === Types.TIME) {
-                      return packet.readTimeString();
+                      return packet.readTimeString(
+                        false,
+                        parseInt(field.decimals, 10)
+                      );
                     }
                     return packet.readLengthCodedString(encoding);
                   },
@@ -22186,11 +23526,12 @@ var require_static_binary_parser = __commonJS({
   }
 });
 
-// ../../node_modules/.pnpm/mysql2@3.24.6_@types+node@22.10.2/node_modules/mysql2/lib/commands/execute.js
+// ../../node_modules/.pnpm/mysql2@3.26.1_@types+node@22.10.2/node_modules/mysql2/lib/commands/execute.js
 var require_execute2 = __commonJS({
-  "../../node_modules/.pnpm/mysql2@3.24.6_@types+node@22.10.2/node_modules/mysql2/lib/commands/execute.js"(exports, module) {
+  "../../node_modules/.pnpm/mysql2@3.26.1_@types+node@22.10.2/node_modules/mysql2/lib/commands/execute.js"(exports, module) {
     "use strict";
     var Timers = __require("timers");
+    var SqlString = require_lib3();
     var Command = require_command();
     var Query = require_query4();
     var Packets = require_packets();
@@ -22200,6 +23541,15 @@ var require_execute2 = __commonJS({
     var Execute = class _Execute extends Command {
       constructor(options, callback) {
         super();
+        if (options.values) {
+          for (let index = 0; index < options.values.length; index++) {
+            if (SqlString.isExpand(options.values[index])) {
+              throw new TypeError(
+                "Bind parameters must not contain expand() marks. Use query() instead"
+              );
+            }
+          }
+        }
         this.statement = options.statement;
         this.sql = options.sql;
         this.values = options.values;
@@ -22215,10 +23565,11 @@ var require_execute2 = __commonJS({
         this._result = [];
         this._fieldCount = 0;
         this._rowParser = null;
+        this._rowError = null;
         this._executeOptions = options;
         this._resultIndex = 0;
-        this._localStream = null;
-        this._unpipeStream = function() {
+        this._localStreamResult = null;
+        this._releaseStream = function() {
         };
         this._streamFactory = options.infileStreamFactory;
         this._connection = null;
@@ -22248,6 +23599,11 @@ var require_execute2 = __commonJS({
           this.statement.parameters
         );
         try {
+          if (this.parameters && this.parameters.length > this.statement.parameterCount) {
+            throw new RangeError(
+              `Too many bind parameters: expected at most ${this.statement.parameterCount}, received ${this.parameters.length}`
+            );
+          }
           connection.writePacket(executePacket.toPacket(1));
         } catch (error) {
           if (this.queryTimeout) {
@@ -22274,7 +23630,9 @@ var require_execute2 = __commonJS({
         this._fields[this._resultIndex].push(field);
         if (this._receivedFieldsCount === this._fieldCount) {
           fields = this._fields[this._resultIndex];
-          this.emit("fields", fields, this._resultIndex);
+          if (!this._failed()) {
+            this.emit("fields", fields, this._resultIndex);
+          }
           return _Execute.prototype.fieldsEOF;
         }
         return _Execute.prototype.readField;
@@ -22283,15 +23641,17 @@ var require_execute2 = __commonJS({
         if (!packet.isEOF()) {
           return connection.protocolError("Expected EOF packet");
         }
-        this._rowParser = new (this.buildParserFromFields(
-          this._fields[this._resultIndex],
-          connection
-        ))();
+        const fields = this._fields[this._resultIndex];
+        this._rowParser = new (this.buildParserFromFields(fields, connection))(
+          fields
+        );
         return _Execute.prototype.row;
       }
     };
     Execute.prototype.done = Query.prototype.done;
+    Execute.prototype._failed = Query.prototype._failed;
     Execute.prototype.doneInsert = Query.prototype.doneInsert;
+    Execute.prototype.infileOk = Query.prototype.infileOk;
     Execute.prototype.resultsetHeader = Query.prototype.resultsetHeader;
     Execute.prototype._findOrCreateReadStream = Query.prototype._findOrCreateReadStream;
     Execute.prototype._streamLocalInfile = Query.prototype._streamLocalInfile;
@@ -22303,20 +23663,21 @@ var require_execute2 = __commonJS({
   }
 });
 
-// ../../node_modules/.pnpm/mysql2@3.24.6_@types+node@22.10.2/node_modules/mysql2/lib/commands/prepare.js
+// ../../node_modules/.pnpm/mysql2@3.26.1_@types+node@22.10.2/node_modules/mysql2/lib/commands/prepare.js
 var require_prepare = __commonJS({
-  "../../node_modules/.pnpm/mysql2@3.24.6_@types+node@22.10.2/node_modules/mysql2/lib/commands/prepare.js"(exports, module) {
+  "../../node_modules/.pnpm/mysql2@3.26.1_@types+node@22.10.2/node_modules/mysql2/lib/commands/prepare.js"(exports, module) {
     "use strict";
     var Packets = require_packets();
     var Command = require_command();
     var CloseStatement = require_close_statement2();
     var Execute = require_execute2();
     var PreparedStatementInfo = class {
-      constructor(query, id, columns, parameters, connection) {
+      constructor(query, id, columns, parameters, connection, parameterCount) {
         this.query = query;
         this.id = id;
         this.columns = columns;
         this.parameters = parameters;
+        this.parameterCount = parameterCount;
         this.rowParser = null;
         this._connection = connection;
       }
@@ -22344,16 +23705,19 @@ var require_prepare = __commonJS({
         this.fields = [];
         this.parameterDefinitions = [];
         this.options = options;
+        this.useCache = false;
       }
       start(packet, connection) {
-        const Connection = connection.constructor;
-        this.key = Connection.statementKey(this.options);
-        const statement = connection._statements.get(this.key);
-        if (statement) {
-          if (this.onResult) {
-            this.onResult(null, statement);
+        if (this.useCache) {
+          const Connection = connection.constructor;
+          this.key = Connection.statementKey(this.options);
+          const statement = connection._statements.get(this.key);
+          if (statement) {
+            if (this.onResult) {
+              this.onResult(null, statement);
+            }
+            return null;
           }
-          return null;
         }
         const cmdPacket = new Packets.PrepareStatement(
           this.query,
@@ -22430,9 +23794,12 @@ var require_prepare = __commonJS({
           this.id,
           this.fields,
           this.parameterDefinitions,
-          connection
+          connection,
+          this.parameterCount
         );
-        connection._statements.set(this.key, statement);
+        if (this.useCache) {
+          connection._statements.set(this.key, statement);
+        }
         if (this.onResult) {
           this.onResult(null, statement);
         }
@@ -22443,9 +23810,9 @@ var require_prepare = __commonJS({
   }
 });
 
-// ../../node_modules/.pnpm/mysql2@3.24.6_@types+node@22.10.2/node_modules/mysql2/lib/commands/ping.js
+// ../../node_modules/.pnpm/mysql2@3.26.1_@types+node@22.10.2/node_modules/mysql2/lib/commands/ping.js
 var require_ping = __commonJS({
-  "../../node_modules/.pnpm/mysql2@3.24.6_@types+node@22.10.2/node_modules/mysql2/lib/commands/ping.js"(exports, module) {
+  "../../node_modules/.pnpm/mysql2@3.26.1_@types+node@22.10.2/node_modules/mysql2/lib/commands/ping.js"(exports, module) {
     "use strict";
     var Command = require_command();
     var CommandCode = require_commands();
@@ -22476,9 +23843,9 @@ var require_ping = __commonJS({
   }
 });
 
-// ../../node_modules/.pnpm/mysql2@3.24.6_@types+node@22.10.2/node_modules/mysql2/lib/commands/register_slave.js
+// ../../node_modules/.pnpm/mysql2@3.26.1_@types+node@22.10.2/node_modules/mysql2/lib/commands/register_slave.js
 var require_register_slave2 = __commonJS({
-  "../../node_modules/.pnpm/mysql2@3.24.6_@types+node@22.10.2/node_modules/mysql2/lib/commands/register_slave.js"(exports, module) {
+  "../../node_modules/.pnpm/mysql2@3.26.1_@types+node@22.10.2/node_modules/mysql2/lib/commands/register_slave.js"(exports, module) {
     "use strict";
     var Command = require_command();
     var Packets = require_packets();
@@ -22504,9 +23871,9 @@ var require_register_slave2 = __commonJS({
   }
 });
 
-// ../../node_modules/.pnpm/mysql2@3.24.6_@types+node@22.10.2/node_modules/mysql2/lib/packets/binlog_query_statusvars.js
+// ../../node_modules/.pnpm/mysql2@3.26.1_@types+node@22.10.2/node_modules/mysql2/lib/packets/binlog_query_statusvars.js
 var require_binlog_query_statusvars = __commonJS({
-  "../../node_modules/.pnpm/mysql2@3.24.6_@types+node@22.10.2/node_modules/mysql2/lib/packets/binlog_query_statusvars.js"(exports, module) {
+  "../../node_modules/.pnpm/mysql2@3.26.1_@types+node@22.10.2/node_modules/mysql2/lib/packets/binlog_query_statusvars.js"(exports, module) {
     "use strict";
     var keys = {
       FLAGS2: 0,
@@ -22616,9 +23983,9 @@ var require_binlog_query_statusvars = __commonJS({
   }
 });
 
-// ../../node_modules/.pnpm/mysql2@3.24.6_@types+node@22.10.2/node_modules/mysql2/lib/commands/binlog_dump.js
+// ../../node_modules/.pnpm/mysql2@3.26.1_@types+node@22.10.2/node_modules/mysql2/lib/commands/binlog_dump.js
 var require_binlog_dump2 = __commonJS({
-  "../../node_modules/.pnpm/mysql2@3.24.6_@types+node@22.10.2/node_modules/mysql2/lib/commands/binlog_dump.js"(exports, module) {
+  "../../node_modules/.pnpm/mysql2@3.26.1_@types+node@22.10.2/node_modules/mysql2/lib/commands/binlog_dump.js"(exports, module) {
     "use strict";
     var Command = require_command();
     var Packets = require_packets();
@@ -22713,9 +24080,9 @@ var require_binlog_dump2 = __commonJS({
   }
 });
 
-// ../../node_modules/.pnpm/mysql2@3.24.6_@types+node@22.10.2/node_modules/mysql2/lib/commands/change_user.js
+// ../../node_modules/.pnpm/mysql2@3.26.1_@types+node@22.10.2/node_modules/mysql2/lib/commands/change_user.js
 var require_change_user2 = __commonJS({
-  "../../node_modules/.pnpm/mysql2@3.24.6_@types+node@22.10.2/node_modules/mysql2/lib/commands/change_user.js"(exports, module) {
+  "../../node_modules/.pnpm/mysql2@3.26.1_@types+node@22.10.2/node_modules/mysql2/lib/commands/change_user.js"(exports, module) {
     "use strict";
     var Command = require_command();
     var Packets = require_packets();
@@ -22739,7 +24106,7 @@ var require_change_user2 = __commonJS({
       }
       start(packet, connection) {
         const newPacket = new Packets.ChangeUser({
-          flags: connection.config.clientFlags,
+          flags: connection.config.clientFlags & (connection.serverCapabilityFlags || 0),
           user: this.user,
           database: this.database,
           charsetNumber: this.charsetNumber,
@@ -22768,9 +24135,9 @@ var require_change_user2 = __commonJS({
   }
 });
 
-// ../../node_modules/.pnpm/mysql2@3.24.6_@types+node@22.10.2/node_modules/mysql2/lib/commands/reset_connection.js
+// ../../node_modules/.pnpm/mysql2@3.26.1_@types+node@22.10.2/node_modules/mysql2/lib/commands/reset_connection.js
 var require_reset_connection2 = __commonJS({
-  "../../node_modules/.pnpm/mysql2@3.24.6_@types+node@22.10.2/node_modules/mysql2/lib/commands/reset_connection.js"(exports, module) {
+  "../../node_modules/.pnpm/mysql2@3.26.1_@types+node@22.10.2/node_modules/mysql2/lib/commands/reset_connection.js"(exports, module) {
     "use strict";
     var Command = require_command();
     var Packets = require_packets();
@@ -22785,6 +24152,10 @@ var require_reset_connection2 = __commonJS({
         return _ResetConnection.prototype.resetConnectionResponse;
       }
       resetConnectionResponse(packet, connection) {
+        const statusFlags = packet.okStatusFlags();
+        if (statusFlags !== void 0) {
+          connection.serverStatus = statusFlags;
+        }
         if (connection._statements) {
           connection._statements.clear();
         }
@@ -22798,9 +24169,9 @@ var require_reset_connection2 = __commonJS({
   }
 });
 
-// ../../node_modules/.pnpm/mysql2@3.24.6_@types+node@22.10.2/node_modules/mysql2/lib/commands/quit.js
+// ../../node_modules/.pnpm/mysql2@3.26.1_@types+node@22.10.2/node_modules/mysql2/lib/commands/quit.js
 var require_quit = __commonJS({
-  "../../node_modules/.pnpm/mysql2@3.24.6_@types+node@22.10.2/node_modules/mysql2/lib/commands/quit.js"(exports, module) {
+  "../../node_modules/.pnpm/mysql2@3.26.1_@types+node@22.10.2/node_modules/mysql2/lib/commands/quit.js"(exports, module) {
     "use strict";
     var Command = require_command();
     var CommandCode = require_commands();
@@ -22829,9 +24200,9 @@ var require_quit = __commonJS({
   }
 });
 
-// ../../node_modules/.pnpm/mysql2@3.24.6_@types+node@22.10.2/node_modules/mysql2/lib/commands/index.js
+// ../../node_modules/.pnpm/mysql2@3.26.1_@types+node@22.10.2/node_modules/mysql2/lib/commands/index.js
 var require_commands2 = __commonJS({
-  "../../node_modules/.pnpm/mysql2@3.24.6_@types+node@22.10.2/node_modules/mysql2/lib/commands/index.js"(exports, module) {
+  "../../node_modules/.pnpm/mysql2@3.26.1_@types+node@22.10.2/node_modules/mysql2/lib/commands/index.js"(exports, module) {
     "use strict";
     var ClientHandshake = require_client_handshake();
     var ServerHandshake = require_server_handshake();
@@ -22862,36 +24233,79 @@ var require_commands2 = __commonJS({
   }
 });
 
-// ../../node_modules/.pnpm/mysql2@3.24.6_@types+node@22.10.2/node_modules/mysql2/lib/tls_session_cache.js
+// ../../node_modules/.pnpm/mysql2@3.26.1_@types+node@22.10.2/node_modules/mysql2/lib/tls_secure_context.js
+var require_tls_secure_context = __commonJS({
+  "../../node_modules/.pnpm/mysql2@3.26.1_@types+node@22.10.2/node_modules/mysql2/lib/tls_secure_context.js"(exports, module) {
+    "use strict";
+    var Tls = __require("tls");
+    var SECURE_CONTEXT_OPTIONS = Object.freeze([
+      "ca",
+      "cert",
+      "ciphers",
+      "crl",
+      "ecdhCurve",
+      "key",
+      "maxVersion",
+      "minVersion",
+      "passphrase",
+      "pfx",
+      "secureOptions",
+      "sigalgs"
+    ]);
+    function snapshotSecureContextOptions(ssl) {
+      const options = {};
+      for (const name of SECURE_CONTEXT_OPTIONS) {
+        options[name] = ssl[name];
+      }
+      return options;
+    }
+    function sameSecureContextOptions(a, b) {
+      for (const name of SECURE_CONTEXT_OPTIONS) {
+        if (a[name] !== b[name]) {
+          return false;
+        }
+      }
+      return true;
+    }
+    var secureContexts = /* @__PURE__ */ new WeakMap();
+    function getSecureContext(ssl) {
+      const cached = secureContexts.get(ssl);
+      if (cached !== void 0 && sameSecureContextOptions(cached.options, ssl)) {
+        return cached.secureContext;
+      }
+      const options = snapshotSecureContextOptions(ssl);
+      const secureContext = Tls.createSecureContext(options);
+      secureContexts.set(ssl, { options, secureContext });
+      return secureContext;
+    }
+    module.exports = {
+      getSecureContext,
+      sameSecureContextOptions,
+      snapshotSecureContextOptions
+    };
+  }
+});
+
+// ../../node_modules/.pnpm/mysql2@3.26.1_@types+node@22.10.2/node_modules/mysql2/lib/tls_session_cache.js
 var require_tls_session_cache = __commonJS({
-  "../../node_modules/.pnpm/mysql2@3.24.6_@types+node@22.10.2/node_modules/mysql2/lib/tls_session_cache.js"(exports, module) {
+  "../../node_modules/.pnpm/mysql2@3.26.1_@types+node@22.10.2/node_modules/mysql2/lib/tls_session_cache.js"(exports, module) {
     "use strict";
     var { createLRU } = require_lib4();
+    var {
+      sameSecureContextOptions,
+      snapshotSecureContextOptions
+    } = require_tls_secure_context();
     var MAX_PEERS_PER_SSL_CONFIG = 100;
     var caches = /* @__PURE__ */ new WeakMap();
-    function snapshotMaterial(ssl) {
-      return {
-        ca: ssl.ca,
-        cert: ssl.cert,
-        ciphers: ssl.ciphers,
-        key: ssl.key,
-        passphrase: ssl.passphrase,
-        minVersion: ssl.minVersion,
-        maxVersion: ssl.maxVersion
-      };
-    }
-    function sameMaterial(a, b) {
-      return a.ca === b.ca && a.cert === b.cert && a.ciphers === b.ciphers && a.key === b.key && a.passphrase === b.passphrase && a.minVersion === b.minVersion && a.maxVersion === b.maxVersion;
-    }
     var TlsSessionSlot = class {
       constructor(ssl, host, port, rejectUnauthorized, verifyIdentity) {
         this.ssl = ssl;
-        this.material = snapshotMaterial(ssl);
+        this.material = snapshotSecureContextOptions(ssl);
         this.key = `${host}:${port}:${Boolean(rejectUnauthorized)}:${Boolean(verifyIdentity)}`;
       }
       _sessions() {
         const cache = caches.get(this.ssl);
-        if (cache !== void 0 && sameMaterial(cache.material, this.material)) {
+        if (cache !== void 0 && sameSecureContextOptions(cache.material, this.material)) {
           return cache.sessions;
         }
         return void 0;
@@ -22903,7 +24317,7 @@ var require_tls_session_cache = __commonJS({
       set(session) {
         let sessions = this._sessions();
         if (sessions === void 0) {
-          if (!sameMaterial(this.material, snapshotMaterial(this.ssl))) {
+          if (!sameSecureContextOptions(this.material, this.ssl)) {
             return;
           }
           sessions = createLRU({ max: MAX_PEERS_PER_SSL_CONFIG });
@@ -22922,9 +24336,36 @@ var require_tls_session_cache = __commonJS({
   }
 });
 
-// ../../node_modules/.pnpm/mysql2@3.24.6_@types+node@22.10.2/node_modules/mysql2/lib/tracing.js
+// ../../node_modules/.pnpm/mysql2@3.26.1_@types+node@22.10.2/node_modules/mysql2/lib/statement_cache.js
+var require_statement_cache = __commonJS({
+  "../../node_modules/.pnpm/mysql2@3.26.1_@types+node@22.10.2/node_modules/mysql2/lib/statement_cache.js"(exports, module) {
+    "use strict";
+    var { createLRU } = require_lib4();
+    var INITIAL_CAPACITY = 16;
+    function closeStatement(_key, statement) {
+      statement.close();
+    }
+    function createStatementCache(limit) {
+      const statements = createLRU({
+        max: Math.min(limit, INITIAL_CAPACITY),
+        onEviction: closeStatement
+      });
+      const set = statements.set;
+      statements.set = function(key, statement) {
+        if (statements.size === statements.max && statements.max < limit) {
+          statements.resize(Math.min(statements.max * 2, limit));
+        }
+        return set.call(statements, key, statement);
+      };
+      return statements;
+    }
+    module.exports = createStatementCache;
+  }
+});
+
+// ../../node_modules/.pnpm/mysql2@3.26.1_@types+node@22.10.2/node_modules/mysql2/lib/tracing.js
 var require_tracing = __commonJS({
-  "../../node_modules/.pnpm/mysql2@3.24.6_@types+node@22.10.2/node_modules/mysql2/lib/tracing.js"(exports, module) {
+  "../../node_modules/.pnpm/mysql2@3.26.1_@types+node@22.10.2/node_modules/mysql2/lib/tracing.js"(exports, module) {
     "use strict";
     var process2 = __require("process");
     var dc = (() => {
@@ -22981,172 +24422,9 @@ var require_tracing = __commonJS({
   }
 });
 
-// ../../node_modules/.pnpm/named-placeholders@1.1.6/node_modules/named-placeholders/index.js
-var require_named_placeholders = __commonJS({
-  "../../node_modules/.pnpm/named-placeholders@1.1.6/node_modules/named-placeholders/index.js"(exports, module) {
-    "use strict";
-    var RE_PARAM = /(?:\?)|(?::(\d+|(?:[a-zA-Z][a-zA-Z0-9_]*)))/g;
-    var DQUOTE = 34;
-    var SQUOTE = 39;
-    var BSLASH = 92;
-    function parse(query) {
-      let ppos = RE_PARAM.exec(query);
-      let curpos = 0;
-      let start = 0;
-      let end;
-      const parts = [];
-      let inQuote = false;
-      let escape = false;
-      let qchr;
-      const tokens = [];
-      let qcnt = 0;
-      let lastTokenEndPos = 0;
-      let i;
-      if (ppos) {
-        do {
-          for (i = curpos, end = ppos.index; i < end; ++i) {
-            const chr = query.charCodeAt(i);
-            if (chr === BSLASH) escape = !escape;
-            else {
-              if (escape) {
-                escape = false;
-                continue;
-              }
-              if (inQuote && chr === qchr) {
-                if (query.charCodeAt(i + 1) === qchr) {
-                  ++i;
-                  continue;
-                }
-                inQuote = false;
-              } else if (!inQuote && (chr === DQUOTE || chr === SQUOTE)) {
-                inQuote = true;
-                qchr = chr;
-              }
-            }
-          }
-          if (!inQuote) {
-            parts.push(query.substring(start, end));
-            tokens.push(ppos[0].length === 1 ? qcnt++ : ppos[1]);
-            start = end + ppos[0].length;
-            lastTokenEndPos = start;
-          }
-          curpos = end + ppos[0].length;
-        } while (ppos = RE_PARAM.exec(query));
-        if (tokens.length) {
-          if (curpos < query.length) {
-            parts.push(query.substring(lastTokenEndPos));
-          }
-          return [parts, tokens];
-        }
-      }
-      return [query];
-    }
-    function createCompiler(config) {
-      if (!config) config = {};
-      if (!config.placeholder) {
-        config.placeholder = "?";
-      }
-      let ncache = 100;
-      let cache;
-      if (typeof config.cache === "number") {
-        ncache = config.cache;
-      }
-      if (typeof config.cache === "object") {
-        cache = config.cache;
-      }
-      if (config.cache !== false && !cache) {
-        cache = require_lib4().createLRU({ max: ncache });
-      }
-      function toArrayParams(tree, params) {
-        const arr = [];
-        if (tree.length === 1) {
-          return [tree[0], []];
-        }
-        if (typeof params === "undefined")
-          throw new Error(
-            "Named query contains placeholders, but parameters object is undefined"
-          );
-        const tokens = tree[1];
-        for (let i = 0; i < tokens.length; ++i) {
-          arr.push(params[tokens[i]]);
-        }
-        return [tree[0], arr];
-      }
-      function noTailingSemicolon(s) {
-        if (s.slice(-1) === ":") {
-          return s.slice(0, -1);
-        }
-        return s;
-      }
-      function join(tree) {
-        if (tree.length === 1) {
-          return tree;
-        }
-        let unnamed = noTailingSemicolon(tree[0][0]);
-        for (let i = 1; i < tree[0].length; ++i) {
-          if (tree[0][i - 1].slice(-1) === ":") {
-            unnamed += config.placeholder;
-          }
-          unnamed += config.placeholder;
-          unnamed += noTailingSemicolon(tree[0][i]);
-        }
-        const last = tree[0][tree[0].length - 1];
-        if (tree[0].length === tree[1].length) {
-          if (last.slice(-1) === ":") {
-            unnamed += config.placeholder;
-          }
-          unnamed += config.placeholder;
-        }
-        return [unnamed, tree[1]];
-      }
-      function compile(query, paramsObj) {
-        let tree;
-        if (cache && (tree = cache.get(query))) {
-          return toArrayParams(tree, paramsObj);
-        }
-        tree = join(parse(query));
-        if (cache) {
-          cache.set(query, tree);
-        }
-        return toArrayParams(tree, paramsObj);
-      }
-      compile.parse = parse;
-      return compile;
-    }
-    function toNumbered(q, params) {
-      const tree = parse(q);
-      const paramsArr = [];
-      if (tree.length === 1) {
-        return [tree[0], paramsArr];
-      }
-      const pIndexes = {};
-      let pLastIndex = 0;
-      let qs = "";
-      let varIndex;
-      const varNames = [];
-      for (let i = 0; i < tree[0].length; ++i) {
-        varIndex = pIndexes[tree[1][i]];
-        if (!varIndex) {
-          varIndex = ++pLastIndex;
-          pIndexes[tree[1][i]] = varIndex;
-        }
-        if (tree[1][i]) {
-          varNames[varIndex - 1] = tree[1][i];
-          qs += `${tree[0][i]}$${varIndex}`;
-        } else {
-          qs += tree[0][i];
-        }
-      }
-      return [qs, varNames.map((n) => params[n])];
-    }
-    module.exports = createCompiler;
-    module.exports.toNumbered = toNumbered;
-  }
-});
-
-// ../../node_modules/.pnpm/mysql2@3.24.6_@types+node@22.10.2/node_modules/mysql2/lib/base/connection.js
+// ../../node_modules/.pnpm/mysql2@3.26.1_@types+node@22.10.2/node_modules/mysql2/lib/base/connection.js
 var require_connection2 = __commonJS({
-  "../../node_modules/.pnpm/mysql2@3.24.6_@types+node@22.10.2/node_modules/mysql2/lib/base/connection.js"(exports, module) {
+  "../../node_modules/.pnpm/mysql2@3.26.1_@types+node@22.10.2/node_modules/mysql2/lib/base/connection.js"(exports, module) {
     "use strict";
     var Net = __require("net");
     var Tls = __require("tls");
@@ -23155,13 +24433,16 @@ var require_connection2 = __commonJS({
     var Readable = __require("stream").Readable;
     var Queue = require_ring_queue();
     var SqlString = require_lib3();
-    var { createLRU } = require_lib4();
     var PacketParser = require_packet_parser();
     var Packets = require_packets();
     var Commands = require_commands2();
     var ConnectionConfig = require_connection_config();
     var TlsSessionSlot = require_tls_session_cache();
+    var { getSecureContext } = require_tls_secure_context();
+    var createStatementCache = require_statement_cache();
     var CharsetToEncoding = require_charset_encodings();
+    var ServerStatus = require_server_status();
+    var { NO_BACKSLASH_ESCAPES, BACKSLASH_ESCAPES } = require_sql_mode();
     var {
       traceCallback,
       tracePromise,
@@ -23172,34 +24453,16 @@ var require_connection2 = __commonJS({
       connectChannel
     } = require_tracing();
     var _connectionId = 0;
-    var convertNamedPlaceholders = null;
-    var secureContexts = /* @__PURE__ */ new WeakMap();
-    function getSecureContext(ssl) {
-      const cached = secureContexts.get(ssl);
-      if (cached !== void 0 && cached.ca === ssl.ca && cached.cert === ssl.cert && cached.ciphers === ssl.ciphers && cached.key === ssl.key && cached.passphrase === ssl.passphrase && cached.minVersion === ssl.minVersion && cached.maxVersion === ssl.maxVersion) {
-        return cached.secureContext;
-      }
-      const secureContext = Tls.createSecureContext({
-        ca: ssl.ca,
-        cert: ssl.cert,
-        ciphers: ssl.ciphers,
-        key: ssl.key,
-        passphrase: ssl.passphrase,
-        minVersion: ssl.minVersion,
-        maxVersion: ssl.maxVersion
-      });
-      secureContexts.set(ssl, {
-        secureContext,
-        ca: ssl.ca,
-        cert: ssl.cert,
-        ciphers: ssl.ciphers,
-        key: ssl.key,
-        passphrase: ssl.passphrase,
-        minVersion: ssl.minVersion,
-        maxVersion: ssl.maxVersion
-      });
-      return secureContext;
-    }
+    var statementTraceContext = (config, sql, values) => {
+      const server = getServerContext(config);
+      return {
+        query: sql,
+        values,
+        database: config.database || "",
+        serverAddress: server.serverAddress,
+        serverPort: server.serverPort
+      };
+    };
     var BaseConnection = class _BaseConnection extends EventEmitter {
       constructor(opts) {
         super();
@@ -23226,13 +24489,10 @@ var require_connection2 = __commonJS({
         this._command = null;
         this._paused = false;
         this._paused_packets = new Queue();
-        this._statements = createLRU({
-          max: this.config.maxPreparedStatements,
-          onEviction: function(_, statement) {
-            statement.close();
-          }
-        });
+        this._statements = createStatementCache(this.config.maxPreparedStatements);
         this.serverCapabilityFlags = 0;
+        this.serverStatus = 0;
+        this._sqlModeOverride = null;
         this._isMariaDB = false;
         this._mariadbExtendedMetadata = false;
         this.authorized = false;
@@ -23242,7 +24502,6 @@ var require_connection2 = __commonJS({
         this._handshakePacket = null;
         this._fatalError = null;
         this._protocolError = null;
-        this._outOfOrderPackets = [];
         this.clientEncoding = CharsetToEncoding[this.config.charsetNumber];
         this.stream.on("error", this._handleNetworkError.bind(this));
         this.packetParser = new PacketParser((p) => {
@@ -23433,6 +24692,20 @@ var require_connection2 = __commonJS({
         this.sequenceId += numPackets;
         this.sequenceId %= 256;
       }
+      _verifySequenceId(packet) {
+        if (this.sequenceId !== packet.sequenceId) {
+          this._warnPacketsOutOfOrder(this.sequenceId, packet.sequenceId);
+        }
+      }
+      _warnPacketsOutOfOrder(expected, received) {
+        const err = new Error(
+          `Warning: got packets out of order. Expected ${expected} but received ${received}`
+        );
+        err.expected = expected;
+        err.received = received;
+        this.emit("warn", err);
+        console.error(err.message);
+      }
       writePacket(packet) {
         const MAX_PACKET_LENGTH = 16777215;
         const length = packet.length();
@@ -23458,7 +24731,7 @@ var require_connection2 = __commonJS({
               `${this._internalId} ${this.connectionId} <== ${this._command._commandName}#${this._command.stateName()}(${[this.sequenceId, packet._name, packet.length()].join(",")})`
             );
           }
-          for (offset = 4; offset < 4 + length; offset += MAX_PACKET_LENGTH) {
+          for (offset = 4; offset <= length; offset += MAX_PACKET_LENGTH) {
             chunk = packet.buffer.slice(offset, offset + MAX_PACKET_LENGTH);
             if (chunk.length === MAX_PACKET_LENGTH) {
               header = Buffer.from([255, 255, 255, this.sequenceId]);
@@ -23615,15 +24888,7 @@ var require_connection2 = __commonJS({
           return;
         }
         if (packet) {
-          if (this.sequenceId !== packet.sequenceId) {
-            const err = new Error(
-              `Warning: got packets out of order. Expected ${this.sequenceId} but received ${packet.sequenceId}`
-            );
-            err.expected = this.sequenceId;
-            err.received = packet.sequenceId;
-            this.emit("warn", err);
-            console.error(err.message);
-          }
+          this._verifySequenceId(packet);
           this._bumpSequenceId(packet.numPackets);
         }
         try {
@@ -23679,11 +24944,32 @@ var require_connection2 = __commonJS({
           opts.sql,
           opts.values,
           this.config.stringifyObjects,
-          this.config.timezone
+          this.config.timezone,
+          this._sqlMode()
         );
       }
       escape(value) {
-        return SqlString.escape(value, false, this.config.timezone);
+        return SqlString.escape(
+          value,
+          false,
+          this.config.timezone,
+          this._sqlMode()
+        );
+      }
+      _sqlMode() {
+        if (this._sqlModeOverride !== null) {
+          return this._sqlModeOverride;
+        }
+        return this.config.noBackslashEscapes || this.serverStatus & ServerStatus.SERVER_STATUS_NO_BACKSLASH_ESCAPES ? NO_BACKSLASH_ESCAPES : BACKSLASH_ESCAPES;
+      }
+      _formatForSqlMode(sqlMode, sql, values, namedPlaceholders) {
+        const outerSqlModeOverride = this._sqlModeOverride;
+        this._sqlModeOverride = sqlMode;
+        try {
+          return this.format(sql, values, namedPlaceholders);
+        } finally {
+          this._sqlModeOverride = outerSqlModeOverride;
+        }
       }
       escapeId(value) {
         return SqlString.escapeId(value, false);
@@ -23692,21 +24978,19 @@ var require_connection2 = __commonJS({
         return SqlString.raw(sql);
       }
       _resolveNamedPlaceholders(options) {
-        let unnamed;
         if (typeof options.namedPlaceholders === "undefined") {
           options.namedPlaceholders = this.config.namedPlaceholders;
         }
-        if (options.namedPlaceholders) {
-          if (Array.isArray(options.values)) {
-            return;
-          }
-          if (convertNamedPlaceholders === null) {
-            convertNamedPlaceholders = require_named_placeholders()();
-          }
-          unnamed = convertNamedPlaceholders(options.sql, options.values);
-          options.sql = unnamed[0];
-          options.values = unnamed[1];
+        if (!options.namedPlaceholders || Array.isArray(options.values)) {
+          return;
         }
+        const positional = SqlString.toPositional(
+          options.sql,
+          options.values,
+          this._sqlMode()
+        );
+        options.sql = positional.sql;
+        options.values = positional.values;
       }
       query(sql, values, cb) {
         let cmdQuery;
@@ -23716,12 +25000,36 @@ var require_connection2 = __commonJS({
           cmdQuery = _BaseConnection.createQuery(sql, values, cb, this.config);
         }
         this._resolveNamedPlaceholders(cmdQuery);
-        const rawSql = this.format(
-          cmdQuery.sql,
-          cmdQuery.values !== void 0 ? cmdQuery.values : [],
+        const unformattedSql = cmdQuery.sql;
+        const queryValues = cmdQuery.values !== void 0 ? cmdQuery.values : [];
+        const sqlMode = this._sqlMode();
+        cmdQuery.sql = this.format(
+          unformattedSql,
+          queryValues,
           cmdQuery.namedPlaceholders
         );
-        cmdQuery.sql = rawSql;
+        if (this._command && typeof this.config.queryFormat !== "function" && !this.config.noBackslashEscapes) {
+          cmdQuery._formattedSql = cmdQuery.sql;
+          cmdQuery._formatSqlMode = sqlMode;
+          try {
+            cmdQuery._sqlForOtherMode = this._formatForSqlMode(
+              sqlMode === NO_BACKSLASH_ESCAPES ? BACKSLASH_ESCAPES : NO_BACKSLASH_ESCAPES,
+              unformattedSql,
+              queryValues,
+              cmdQuery.namedPlaceholders
+            );
+          } catch (error) {
+            cmdQuery._sqlForOtherModeError = error;
+          }
+        }
+        const traceContext = () => {
+          cmdQuery._traceContext = statementTraceContext(
+            this.config,
+            cmdQuery.sql,
+            cmdQuery.values
+          );
+          return cmdQuery._traceContext;
+        };
         if (cmdQuery.onResult) {
           traceCallback(
             queryChannel,
@@ -23730,16 +25038,7 @@ var require_connection2 = __commonJS({
               this.addCommand(cmdQuery);
             },
             0,
-            () => {
-              const server = getServerContext(this.config);
-              return {
-                query: cmdQuery.sql,
-                values: cmdQuery.values,
-                database: this.config.database || "",
-                serverAddress: server.serverAddress,
-                serverPort: server.serverPort
-              };
-            },
+            traceContext,
             null,
             cmdQuery.onResult
           );
@@ -23751,16 +25050,7 @@ var require_connection2 = __commonJS({
               cmdQuery.once("end", () => resolve());
               this.addCommand(cmdQuery);
             }),
-            () => {
-              const server = getServerContext(this.config);
-              return {
-                query: cmdQuery.sql,
-                values: cmdQuery.values,
-                database: this.config.database || "",
-                serverAddress: server.serverAddress,
-                serverPort: server.serverPort
-              };
-            }
+            traceContext
           ).catch(() => {
           });
         } else {
@@ -23837,11 +25127,6 @@ var require_connection2 = __commonJS({
             );
           }
           options.values.forEach((val) => {
-            if (!Array.isArray(options.values)) {
-              throw new TypeError(
-                "Bind parameters must be array if namedPlaceholders parameter is not enabled"
-              );
-            }
             if (val === void 0) {
               throw new TypeError(
                 "Bind parameters must not contain undefined. To pass SQL NULL specify JS null"
@@ -23867,9 +25152,11 @@ var require_connection2 = __commonJS({
             }
             executeCommand.statement = stmt;
           });
+          prepareCommand.useCache = true;
           this.addCommand(prepareCommand);
           this.addCommand(executeCommand);
         };
+        const traceContext = () => statementTraceContext(this.config, options.sql, options.values);
         if (executeCommand.onResult) {
           const origExecCb = executeCommand.onResult;
           traceCallback(
@@ -23879,16 +25166,7 @@ var require_connection2 = __commonJS({
               prepareAndExecute(wrappedCb);
             },
             0,
-            () => {
-              const server = getServerContext(this.config);
-              return {
-                query: options.sql,
-                values: options.values,
-                database: this.config.database || "",
-                serverAddress: server.serverAddress,
-                serverPort: server.serverPort
-              };
-            },
+            traceContext,
             null,
             origExecCb
           );
@@ -23902,16 +25180,7 @@ var require_connection2 = __commonJS({
               executeCommand.once("error", reject);
               executeCommand.once("end", () => resolve());
             }),
-            () => {
-              const server = getServerContext(this.config);
-              return {
-                query: options.sql,
-                values: options.values,
-                database: this.config.database || "",
-                serverAddress: server.serverAddress,
-                serverPort: server.serverPort
-              };
-            }
+            traceContext
           ).catch(() => {
           });
         } else {
@@ -23927,6 +25196,7 @@ var require_connection2 = __commonJS({
           options = {};
         }
         const charsetNumber = options.charset ? ConnectionConfig.getCharsetNumber(options.charset) : this.config.charsetNumber;
+        ConnectionConfig.assertSupportedCharset(charsetNumber);
         return this.addCommand(
           new Commands.ChangeUser(
             {
@@ -23990,12 +25260,8 @@ var require_connection2 = __commonJS({
         this.addCommand = this._addCommandClosedState;
       }
       createBinlogStream(opts) {
-        let test = 1;
         const stream = new Readable({ objectMode: true });
-        stream._read = function() {
-          return {
-            data: test++
-          };
+        stream._read = () => {
         };
         this._registerSlave(opts, () => {
           const dumpCmd = this._binlogDump(opts);
@@ -24142,9 +25408,9 @@ var require_connection2 = __commonJS({
   }
 });
 
-// ../../node_modules/.pnpm/mysql2@3.24.6_@types+node@22.10.2/node_modules/mysql2/lib/promise/capture_local_err.js
+// ../../node_modules/.pnpm/mysql2@3.26.1_@types+node@22.10.2/node_modules/mysql2/lib/promise/capture_local_err.js
 var require_capture_local_err = __commonJS({
-  "../../node_modules/.pnpm/mysql2@3.24.6_@types+node@22.10.2/node_modules/mysql2/lib/promise/capture_local_err.js"(exports, module) {
+  "../../node_modules/.pnpm/mysql2@3.26.1_@types+node@22.10.2/node_modules/mysql2/lib/promise/capture_local_err.js"(exports, module) {
     "use strict";
     function captureStackHolder(constructorOpt) {
       const holder = {};
@@ -24162,9 +25428,9 @@ var require_capture_local_err = __commonJS({
   }
 });
 
-// ../../node_modules/.pnpm/mysql2@3.24.6_@types+node@22.10.2/node_modules/mysql2/lib/promise/make_done_cb.js
+// ../../node_modules/.pnpm/mysql2@3.26.1_@types+node@22.10.2/node_modules/mysql2/lib/promise/make_done_cb.js
 var require_make_done_cb = __commonJS({
-  "../../node_modules/.pnpm/mysql2@3.24.6_@types+node@22.10.2/node_modules/mysql2/lib/promise/make_done_cb.js"(exports, module) {
+  "../../node_modules/.pnpm/mysql2@3.26.1_@types+node@22.10.2/node_modules/mysql2/lib/promise/make_done_cb.js"(exports, module) {
     "use strict";
     var { applyCapturedStack } = require_capture_local_err();
     function makeDoneCb(resolve, reject, stackHolder) {
@@ -24181,9 +25447,9 @@ var require_make_done_cb = __commonJS({
   }
 });
 
-// ../../node_modules/.pnpm/mysql2@3.24.6_@types+node@22.10.2/node_modules/mysql2/lib/promise/prepared_statement_info.js
+// ../../node_modules/.pnpm/mysql2@3.26.1_@types+node@22.10.2/node_modules/mysql2/lib/promise/prepared_statement_info.js
 var require_prepared_statement_info = __commonJS({
-  "../../node_modules/.pnpm/mysql2@3.24.6_@types+node@22.10.2/node_modules/mysql2/lib/promise/prepared_statement_info.js"(exports, module) {
+  "../../node_modules/.pnpm/mysql2@3.26.1_@types+node@22.10.2/node_modules/mysql2/lib/promise/prepared_statement_info.js"(exports, module) {
     "use strict";
     var { captureStackHolder } = require_capture_local_err();
     var makeDoneCb = require_make_done_cb();
@@ -24215,9 +25481,9 @@ var require_prepared_statement_info = __commonJS({
   }
 });
 
-// ../../node_modules/.pnpm/mysql2@3.24.6_@types+node@22.10.2/node_modules/mysql2/lib/promise/inherit_events.js
+// ../../node_modules/.pnpm/mysql2@3.26.1_@types+node@22.10.2/node_modules/mysql2/lib/promise/inherit_events.js
 var require_inherit_events = __commonJS({
-  "../../node_modules/.pnpm/mysql2@3.24.6_@types+node@22.10.2/node_modules/mysql2/lib/promise/inherit_events.js"(exports, module) {
+  "../../node_modules/.pnpm/mysql2@3.26.1_@types+node@22.10.2/node_modules/mysql2/lib/promise/inherit_events.js"(exports, module) {
     "use strict";
     function inheritEvents(source2, target, events) {
       const listeners = {};
@@ -24243,9 +25509,9 @@ var require_inherit_events = __commonJS({
   }
 });
 
-// ../../node_modules/.pnpm/mysql2@3.24.6_@types+node@22.10.2/node_modules/mysql2/lib/promise/connection.js
+// ../../node_modules/.pnpm/mysql2@3.26.1_@types+node@22.10.2/node_modules/mysql2/lib/promise/connection.js
 var require_connection3 = __commonJS({
-  "../../node_modules/.pnpm/mysql2@3.24.6_@types+node@22.10.2/node_modules/mysql2/lib/promise/connection.js"(exports, module) {
+  "../../node_modules/.pnpm/mysql2@3.26.1_@types+node@22.10.2/node_modules/mysql2/lib/promise/connection.js"(exports, module) {
     "use strict";
     var EventEmitter = __require("events").EventEmitter;
     var PromisePreparedStatementInfo = require_prepared_statement_info();
@@ -24453,9 +25719,9 @@ var require_connection3 = __commonJS({
   }
 });
 
-// ../../node_modules/.pnpm/mysql2@3.24.6_@types+node@22.10.2/node_modules/mysql2/lib/connection.js
+// ../../node_modules/.pnpm/mysql2@3.26.1_@types+node@22.10.2/node_modules/mysql2/lib/connection.js
 var require_connection4 = __commonJS({
-  "../../node_modules/.pnpm/mysql2@3.24.6_@types+node@22.10.2/node_modules/mysql2/lib/connection.js"(exports, module) {
+  "../../node_modules/.pnpm/mysql2@3.26.1_@types+node@22.10.2/node_modules/mysql2/lib/connection.js"(exports, module) {
     "use strict";
     var BaseConnection = require_connection2();
     var Connection = class extends BaseConnection {
@@ -24468,9 +25734,9 @@ var require_connection4 = __commonJS({
   }
 });
 
-// ../../node_modules/.pnpm/mysql2@3.24.6_@types+node@22.10.2/node_modules/mysql2/lib/promise/pool_connection.js
+// ../../node_modules/.pnpm/mysql2@3.26.1_@types+node@22.10.2/node_modules/mysql2/lib/promise/pool_connection.js
 var require_pool_connection = __commonJS({
-  "../../node_modules/.pnpm/mysql2@3.24.6_@types+node@22.10.2/node_modules/mysql2/lib/promise/pool_connection.js"(exports, module) {
+  "../../node_modules/.pnpm/mysql2@3.26.1_@types+node@22.10.2/node_modules/mysql2/lib/promise/pool_connection.js"(exports, module) {
     "use strict";
     var PromiseConnection = require_connection3();
     var PromisePoolConnection = class extends PromiseConnection {
@@ -24488,9 +25754,9 @@ var require_pool_connection = __commonJS({
   }
 });
 
-// ../../node_modules/.pnpm/mysql2@3.24.6_@types+node@22.10.2/node_modules/mysql2/lib/pool_connection.js
+// ../../node_modules/.pnpm/mysql2@3.26.1_@types+node@22.10.2/node_modules/mysql2/lib/pool_connection.js
 var require_pool_connection2 = __commonJS({
-  "../../node_modules/.pnpm/mysql2@3.24.6_@types+node@22.10.2/node_modules/mysql2/lib/pool_connection.js"(exports, module) {
+  "../../node_modules/.pnpm/mysql2@3.26.1_@types+node@22.10.2/node_modules/mysql2/lib/pool_connection.js"(exports, module) {
     "use strict";
     var Connection = require_connection4();
     var PoolConnection = class extends Connection {
@@ -24559,12 +25825,13 @@ var require_pool_connection2 = __commonJS({
   }
 });
 
-// ../../node_modules/.pnpm/mysql2@3.24.6_@types+node@22.10.2/node_modules/mysql2/lib/base/pool.js
+// ../../node_modules/.pnpm/mysql2@3.26.1_@types+node@22.10.2/node_modules/mysql2/lib/base/pool.js
 var require_pool = __commonJS({
-  "../../node_modules/.pnpm/mysql2@3.24.6_@types+node@22.10.2/node_modules/mysql2/lib/base/pool.js"(exports, module) {
+  "../../node_modules/.pnpm/mysql2@3.26.1_@types+node@22.10.2/node_modules/mysql2/lib/base/pool.js"(exports, module) {
     "use strict";
     var process2 = __require("process");
     var SqlString = require_lib3();
+    var { configuredSqlMode } = require_sql_mode();
     var EventEmitter = __require("events").EventEmitter;
     var PoolConnection = require_pool_connection2();
     var Queue = require_ring_queue();
@@ -24860,14 +26127,16 @@ var require_pool = __commonJS({
           sql,
           values,
           this.config.connectionConfig.stringifyObjects,
-          this.config.connectionConfig.timezone
+          this.config.connectionConfig.timezone,
+          configuredSqlMode(this.config.connectionConfig)
         );
       }
       escape(value) {
         return SqlString.escape(
           value,
           this.config.connectionConfig.stringifyObjects,
-          this.config.connectionConfig.timezone
+          this.config.connectionConfig.timezone,
+          configuredSqlMode(this.config.connectionConfig)
         );
       }
       escapeId(value) {
@@ -24878,9 +26147,9 @@ var require_pool = __commonJS({
   }
 });
 
-// ../../node_modules/.pnpm/mysql2@3.24.6_@types+node@22.10.2/node_modules/mysql2/lib/promise/pool.js
+// ../../node_modules/.pnpm/mysql2@3.26.1_@types+node@22.10.2/node_modules/mysql2/lib/promise/pool.js
 var require_pool2 = __commonJS({
-  "../../node_modules/.pnpm/mysql2@3.24.6_@types+node@22.10.2/node_modules/mysql2/lib/promise/pool.js"(exports, module) {
+  "../../node_modules/.pnpm/mysql2@3.26.1_@types+node@22.10.2/node_modules/mysql2/lib/promise/pool.js"(exports, module) {
     "use strict";
     var EventEmitter = __require("events").EventEmitter;
     var {
@@ -24988,9 +26257,9 @@ var require_pool2 = __commonJS({
   }
 });
 
-// ../../node_modules/.pnpm/mysql2@3.24.6_@types+node@22.10.2/node_modules/mysql2/lib/pool.js
+// ../../node_modules/.pnpm/mysql2@3.26.1_@types+node@22.10.2/node_modules/mysql2/lib/pool.js
 var require_pool3 = __commonJS({
-  "../../node_modules/.pnpm/mysql2@3.24.6_@types+node@22.10.2/node_modules/mysql2/lib/pool.js"(exports, module) {
+  "../../node_modules/.pnpm/mysql2@3.26.1_@types+node@22.10.2/node_modules/mysql2/lib/pool.js"(exports, module) {
     "use strict";
     var BasePool = require_pool();
     var Pool = class extends BasePool {
@@ -25003,9 +26272,9 @@ var require_pool3 = __commonJS({
   }
 });
 
-// ../../node_modules/.pnpm/mysql2@3.24.6_@types+node@22.10.2/node_modules/mysql2/lib/pool_config.js
+// ../../node_modules/.pnpm/mysql2@3.26.1_@types+node@22.10.2/node_modules/mysql2/lib/pool_config.js
 var require_pool_config = __commonJS({
-  "../../node_modules/.pnpm/mysql2@3.24.6_@types+node@22.10.2/node_modules/mysql2/lib/pool_config.js"(exports, module) {
+  "../../node_modules/.pnpm/mysql2@3.26.1_@types+node@22.10.2/node_modules/mysql2/lib/pool_config.js"(exports, module) {
     "use strict";
     var ConnectionConfig = require_connection_config();
     var PoolConfig = class {
@@ -25026,9 +26295,9 @@ var require_pool_config = __commonJS({
   }
 });
 
-// ../../node_modules/.pnpm/mysql2@3.24.6_@types+node@22.10.2/node_modules/mysql2/lib/pool_cluster.js
+// ../../node_modules/.pnpm/mysql2@3.26.1_@types+node@22.10.2/node_modules/mysql2/lib/pool_cluster.js
 var require_pool_cluster = __commonJS({
-  "../../node_modules/.pnpm/mysql2@3.24.6_@types+node@22.10.2/node_modules/mysql2/lib/pool_cluster.js"(exports, module) {
+  "../../node_modules/.pnpm/mysql2@3.26.1_@types+node@22.10.2/node_modules/mysql2/lib/pool_cluster.js"(exports, module) {
     "use strict";
     var process2 = __require("process");
     var Pool = require_pool3();
@@ -25101,22 +26370,31 @@ var require_pool_cluster = __commonJS({
        */
       query(sql, values, cb) {
         const query = Connection.createQuery(sql, values, cb, {});
+        const reportError = (err) => {
+          if (typeof query.onResult === "function") {
+            query.onResult(err);
+          } else {
+            query.emit("error", err);
+          }
+        };
         this.getConnection((err, conn) => {
           if (err) {
-            if (typeof query.onResult === "function") {
-              query.onResult(err);
-            } else {
-              query.emit("error", err);
-            }
+            reportError(err);
             return;
+          }
+          if (query._queryOptions.rowsAsArray === void 0) {
+            query._queryOptions.rowsAsArray = conn.config.rowsAsArray;
+          }
+          if (query._streamFactory === void 0) {
+            query._streamFactory = conn.config.infileStreamFactory;
           }
           try {
             conn.query(query).once("end", () => {
               conn.release();
             });
-          } catch (e) {
+          } catch (error) {
             conn.release();
-            throw e;
+            reportError(error);
           }
         });
         return query;
@@ -25142,7 +26420,7 @@ var require_pool_cluster = __commonJS({
             });
           } catch (e) {
             conn.release();
-            throw e;
+            return cb(e);
           }
         });
       }
@@ -25346,9 +26624,9 @@ var require_pool_cluster = __commonJS({
   }
 });
 
-// ../../node_modules/.pnpm/mysql2@3.24.6_@types+node@22.10.2/node_modules/mysql2/lib/create_connection.js
+// ../../node_modules/.pnpm/mysql2@3.26.1_@types+node@22.10.2/node_modules/mysql2/lib/create_connection.js
 var require_create_connection = __commonJS({
-  "../../node_modules/.pnpm/mysql2@3.24.6_@types+node@22.10.2/node_modules/mysql2/lib/create_connection.js"(exports, module) {
+  "../../node_modules/.pnpm/mysql2@3.26.1_@types+node@22.10.2/node_modules/mysql2/lib/create_connection.js"(exports, module) {
     "use strict";
     var Connection = require_connection4();
     var ConnectionConfig = require_connection_config();
@@ -25359,9 +26637,9 @@ var require_create_connection = __commonJS({
   }
 });
 
-// ../../node_modules/.pnpm/mysql2@3.24.6_@types+node@22.10.2/node_modules/mysql2/lib/create_pool.js
+// ../../node_modules/.pnpm/mysql2@3.26.1_@types+node@22.10.2/node_modules/mysql2/lib/create_pool.js
 var require_create_pool = __commonJS({
-  "../../node_modules/.pnpm/mysql2@3.24.6_@types+node@22.10.2/node_modules/mysql2/lib/create_pool.js"(exports, module) {
+  "../../node_modules/.pnpm/mysql2@3.26.1_@types+node@22.10.2/node_modules/mysql2/lib/create_pool.js"(exports, module) {
     "use strict";
     var Pool = require_pool3();
     var PoolConfig = require_pool_config();
@@ -25372,9 +26650,9 @@ var require_create_pool = __commonJS({
   }
 });
 
-// ../../node_modules/.pnpm/mysql2@3.24.6_@types+node@22.10.2/node_modules/mysql2/lib/create_pool_cluster.js
+// ../../node_modules/.pnpm/mysql2@3.26.1_@types+node@22.10.2/node_modules/mysql2/lib/create_pool_cluster.js
 var require_create_pool_cluster = __commonJS({
-  "../../node_modules/.pnpm/mysql2@3.24.6_@types+node@22.10.2/node_modules/mysql2/lib/create_pool_cluster.js"(exports, module) {
+  "../../node_modules/.pnpm/mysql2@3.26.1_@types+node@22.10.2/node_modules/mysql2/lib/create_pool_cluster.js"(exports, module) {
     "use strict";
     var PoolCluster = require_pool_cluster();
     function createPoolCluster(config) {
@@ -25384,9 +26662,9 @@ var require_create_pool_cluster = __commonJS({
   }
 });
 
-// ../../node_modules/.pnpm/mysql2@3.24.6_@types+node@22.10.2/node_modules/mysql2/lib/promise/pool_cluster.js
+// ../../node_modules/.pnpm/mysql2@3.26.1_@types+node@22.10.2/node_modules/mysql2/lib/promise/pool_cluster.js
 var require_pool_cluster2 = __commonJS({
-  "../../node_modules/.pnpm/mysql2@3.24.6_@types+node@22.10.2/node_modules/mysql2/lib/promise/pool_cluster.js"(exports, module) {
+  "../../node_modules/.pnpm/mysql2@3.26.1_@types+node@22.10.2/node_modules/mysql2/lib/promise/pool_cluster.js"(exports, module) {
     "use strict";
     var { captureStackHolder } = require_capture_local_err();
     var PromisePoolConnection = require_pool_connection();
@@ -25439,9 +26717,26 @@ var require_pool_cluster2 = __commonJS({
   }
 });
 
-// ../../node_modules/.pnpm/mysql2@3.24.6_@types+node@22.10.2/node_modules/mysql2/promise.js
+// ../../node_modules/.pnpm/mysql2@3.26.1_@types+node@22.10.2/node_modules/mysql2/lib/expand.js
+var require_expand = __commonJS({
+  "../../node_modules/.pnpm/mysql2@3.26.1_@types+node@22.10.2/node_modules/mysql2/lib/expand.js"(exports, module) {
+    "use strict";
+    var SqlString = require_lib3();
+    var expand = (value, columns) => {
+      if (columns === void 0) {
+        throw new TypeError(
+          "expand() requires the columns it may expand as its second argument, an array of strings"
+        );
+      }
+      return SqlString.expand(value, columns);
+    };
+    module.exports = expand;
+  }
+});
+
+// ../../node_modules/.pnpm/mysql2@3.26.1_@types+node@22.10.2/node_modules/mysql2/promise.js
 var require_promise = __commonJS({
-  "../../node_modules/.pnpm/mysql2@3.24.6_@types+node@22.10.2/node_modules/mysql2/promise.js"(exports) {
+  "../../node_modules/.pnpm/mysql2@3.26.1_@types+node@22.10.2/node_modules/mysql2/promise.js"(exports) {
     "use strict";
     var SqlString = require_lib3();
     var EventEmitter = __require("events").EventEmitter;
@@ -25456,7 +26751,6 @@ var require_promise = __commonJS({
       captureStackHolder,
       applyCapturedStack
     } = require_capture_local_err();
-    var makeDoneCb = require_make_done_cb();
     var PromisePoolConnection = require_pool_connection();
     var inheritEvents = require_inherit_events();
     var PromisePoolNamespace = require_pool_cluster2();
@@ -25510,34 +26804,6 @@ var require_promise = __commonJS({
               }
             }
           );
-        });
-      }
-      query(sql, args) {
-        const corePoolCluster = this.poolCluster;
-        const stackHolder = captureStackHolder(_PromisePoolCluster.prototype.query);
-        if (typeof args === "function") {
-          throw new Error(
-            "Callback function is not available with promise clients."
-          );
-        }
-        return new this.Promise((resolve, reject) => {
-          const done = makeDoneCb(resolve, reject, stackHolder);
-          corePoolCluster.query(sql, args, done);
-        });
-      }
-      execute(sql, args) {
-        const corePoolCluster = this.poolCluster;
-        const stackHolder = captureStackHolder(
-          _PromisePoolCluster.prototype.execute
-        );
-        if (typeof args === "function") {
-          throw new Error(
-            "Callback function is not available with promise clients."
-          );
-        }
-        return new this.Promise((resolve, reject) => {
-          const done = makeDoneCb(resolve, reject, stackHolder);
-          corePoolCluster.execute(sql, args, done);
         });
       }
       of(pattern, selector) {
@@ -25598,6 +26864,7 @@ var require_promise = __commonJS({
     exports.escapeId = SqlString.escapeId;
     exports.format = SqlString.format;
     exports.raw = SqlString.raw;
+    exports.expand = require_expand();
     exports.Connection = PromiseConnection;
     exports.PoolConnection = PromisePoolConnection;
     exports.PromisePool = PromisePool;
@@ -26406,6 +27673,12 @@ ${warnings.length} aviso(s):`);
   await pool.end();
 }
 /*! Bundled license information:
+
+sql-escaper/lib/index.js:
+  (*!
+  * Adapted from https://github.com/mysqljs/sqlstring/blob/cd528556b4b6bcf300c3db515026935dedf7cfa1/lib/SqlString.js
+  * MIT LICENSE: https://github.com/mysqljs/sqlstring/blob/cd528556b4b6bcf300c3db515026935dedf7cfa1/LICENSE
+  *)
 
 long/umd/index.js:
   (**
