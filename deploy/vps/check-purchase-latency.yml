@@ -1,0 +1,13 @@
+# Conferência avulsa (somente leitura): tempo até a Meta receber o Purchase. Roda uma vez e para.
+# Usa o mesmo build e as mesmas variáveis do app; imprime só números.
+services:
+  check:
+    image: node:22-bookworm-slim
+    restart: "no"
+    working_dir: /app
+    command: ["node", "--env-file=/run/pt.env", "/app/scripts/check-purchase-latency.js"]
+    environment:
+      NODE_ENV: production
+    volumes:
+      - /opt/paytracking/app:/app:ro
+      - /opt/paytracking/pt.env:/run/pt.env:ro
