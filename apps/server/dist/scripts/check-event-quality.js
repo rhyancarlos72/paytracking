@@ -4386,8 +4386,8 @@ var require_query2 = __commonJS({
       this._emitRowEvents = false;
       this.on(
         "newListener",
-        function(event2) {
-          if (event2 === "row") this._emitRowEvents = true;
+        function(event) {
+          if (event === "row") this._emitRowEvents = true;
         }.bind(this)
       );
     };
@@ -32575,8 +32575,8 @@ function httpProxyClient(proxyUrl, destinationPort, destinationHost, tlsOptions,
     }
     finished3 = true;
     cleanup();
-    const resumeOnData = (event2) => {
-      if (event2 === "data") {
+    const resumeOnData = (event) => {
+      if (event === "data") {
         socket.removeListener("newListener", resumeOnData);
         socket.resume();
       }
@@ -38575,15 +38575,15 @@ var ctx = createCtx(config2, pool, { log: { info() {
 } } });
 var out = (o) => console.log(JSON.stringify(o));
 var match = (process.env.PIXEL_MATCH ?? "").trim();
-var event = (process.env.EVENT ?? "CompleteRegistration").trim();
+var events = (process.env.EVENT ?? "CompleteRegistration").split(",").map((e) => e.trim()).filter(Boolean);
 var graph = `${config2.META_GRAPH_BASE_URL}/${config2.META_GRAPH_VERSION}`;
 var px = await pool.query(
   `SELECT p.id, p.org_id, p.name, p.meta_pixel_id, p.active, p.capi_token_enc IS NOT NULL AS has_token, o.name AS org
      FROM pixels p JOIN organizations o ON o.id = p.org_id
-    WHERE p.name ILIKE $1 OR o.name ILIKE $1`,
-  [`%${match.replace(/\s+/g, "%")}%`]
+    WHERE p.name ILIKE $1 OR o.name ILIKE $1 OR p.meta_pixel_id = $2`,
+  [`%${match.replace(/\s+/g, "%")}%`, match]
 );
-out({ match, event, pixels: px.rows.map((r) => ({ name: r.name, org: r.org, metaPixelId: r.meta_pixel_id, active: r.active, capiToken: r.has_token })) });
+out({ match, events, pixels: px.rows.map((r) => ({ name: r.name, org: r.org, metaPixelId: r.meta_pixel_id, active: r.active, capiToken: r.has_token })) });
 var FIELDS = ["em", "ph", "fn", "ln", "ct", "st", "zp", "country", "external_id", "fbp", "fbc", "client_ip_address", "client_user_agent"];
 for (const p of px.rows) {
   const byEvent = await pool.query(
@@ -38592,16 +38592,18 @@ for (const p of px.rows) {
     [p.id]
   );
   out({ pixel: p.name, sentByPayTracking7d: byEvent.rows });
-  const cov = await pool.query(
-    `SELECT count(*)::int AS n, ${FIELDS.map((f) => `count(*) FILTER (WHERE payload->'user_data' ? '${f}')::int AS "${f}"`).join(", ")},
+  for (const event of events) {
+    const cov = await pool.query(
+      `SELECT count(*)::int AS n, ${FIELDS.map((f) => `count(*) FILTER (WHERE payload->'user_data' ? '${f}')::int AS "${f}"`).join(", ")},
             count(*) FILTER (WHERE payload->'user_data'->>'client_ip_address' LIKE '%:%')::int AS ipv6,
             count(*) FILTER (WHERE payload ? 'event_source_url')::int AS source_url,
             count(*) FILTER (WHERE last_error IS NOT NULL)::int AS with_error,
             max(last_error) AS sample_error
        FROM capi_outbox WHERE pixel_id = $1 AND event_name = $2 AND created_at > now() - interval '7 days'`,
-    [p.id, event]
-  );
-  out({ pixel: p.name, event, coverage7d: cov.rows[0] });
+      [p.id, event]
+    );
+    out({ pixel: p.name, event, coverage7d: cov.rows[0] });
+  }
   const q = new URLSearchParams({ dataset_id: p.meta_pixel_id, fields: "web{event_match_quality,event_name,event_coverage,dedupe_key_feedback,data_freshness,acr,event_potential_aly_acr_increase}" });
   let done = false;
   if (p.has_token) {
@@ -38629,7 +38631,8 @@ for (const p of px.rows) {
 await pool.end();
 function filter(j) {
   const web = j?.web ?? j?.data?.[0]?.web ?? [];
-  const mine = web.filter((w) => String(w?.event_name ?? "").toLowerCase() === event.toLowerCase());
+  const want = events.map((e) => e.toLowerCase());
+  const mine = web.filter((w) => want.includes(String(w?.event_name ?? "").toLowerCase()));
   return { events: (mine.length ? mine : web).slice(0, 12), allEventNames: web.map((w) => w?.event_name) };
 }
 //# sourceMappingURL=check-event-quality.js.map
