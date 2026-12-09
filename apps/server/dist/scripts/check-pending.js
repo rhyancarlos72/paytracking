@@ -40398,7 +40398,8 @@ function overlay(orgId, key, data, fresh) {
   else patches.delete(orgId);
   return out2;
 }
-async function cached2(ctx2, orgId, key, ttlSec, load) {
+var FRESH_MIN_SEC = 10;
+async function cached2(ctx2, orgId, key, ttlSec, load, fresh = false) {
   const r = await ctx2.db.query(
     "SELECT data, EXTRACT(EPOCH FROM (now() - fetched_at))::int AS age FROM meta_insights_cache WHERE org_id = $1 AND cache_key = $2",
     [orgId, key]
@@ -40421,6 +40422,7 @@ async function cached2(ctx2, orgId, key, ttlSec, load) {
     }
     return p;
   };
+  if (fresh && (!row || row.age >= FRESH_MIN_SEC)) return refresh();
   if (row && row.age <= ttlSec) return overlay(orgId, key, row.data, false);
   if (row && row.age <= STALE_MAX_SEC) {
     refresh().catch((e) => handleMetaError(ctx2, orgId, e).catch(() => ctx2.log.warn({ err: String(e), key }, "atualiza\xE7\xE3o da Meta em segundo plano falhou")));
@@ -40429,12 +40431,12 @@ async function cached2(ctx2, orgId, key, ttlSec, load) {
   return refresh();
 }
 var ttlFor = (until) => until >= localDate(/* @__PURE__ */ new Date(), "UTC") ? 300 : 6 * 3600;
-async function entities(ctx2, orgId, level, since, until, campaignIds = [], adsetIds = []) {
+async function entities(ctx2, orgId, level, since, until, campaignIds = [], adsetIds = [], fresh = false) {
   const conn = await getConnection(ctx2, orgId);
   if (!conn || !conn.accountId || conn.status !== "active") return null;
   try {
     const key = `${level}:${conn.accountId}:${since}:${until}:${campaignIds.join(",")}${adsetIds.length ? `:${adsetIds.join(",")}` : ""}`;
-    const raw = await cached2(ctx2, orgId, key, Math.min(ttlFor(until), 120), () => level === "campaign" ? conn.client.campaigns(conn.accountId, since, until) : level === "adset" ? conn.client.adsets(conn.accountId, since, until, campaignIds) : conn.client.ads(conn.accountId, since, until, campaignIds, adsetIds));
+    const raw = await cached2(ctx2, orgId, key, Math.min(ttlFor(until), 120), () => level === "campaign" ? conn.client.campaigns(conn.accountId, since, until) : level === "adset" ? conn.client.adsets(conn.accountId, since, until, campaignIds) : conn.client.ads(conn.accountId, since, until, campaignIds, adsetIds), fresh);
     const currency = conn.accountCurrency ?? "BRL";
     const rows = raw.map((c) => ({
       ...metricsFromInsight(c.insights?.data?.[0]),
@@ -40477,11 +40479,11 @@ function rankOf(r) {
   const active = (r.effectiveStatus || r.status || "").toUpperCase() === "ACTIVE" ? 1e12 : 0;
   return active + (Number.parseFloat(r.spend ?? "0") || 0);
 }
-async function campaignReport(ctx2, org, level, w, campaignIds = [], adsetIds = []) {
+async function campaignReport(ctx2, org, level, w, campaignIds = [], adsetIds = [], fresh = false) {
   const q = { level };
   let data;
   try {
-    data = await entities(ctx2, org.id, q.level, w.since, w.until, campaignIds, adsetIds);
+    data = await entities(ctx2, org.id, q.level, w.since, w.until, campaignIds, adsetIds, fresh);
   } catch (e) {
     metaError(e);
   }

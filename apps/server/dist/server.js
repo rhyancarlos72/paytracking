@@ -96897,7 +96897,8 @@ async function invalidateEntities(ctx, orgId) {
   await ctx.db.query(`DELETE FROM meta_insights_cache WHERE org_id = $1 AND (cache_key LIKE 'campaign:%' OR cache_key LIKE 'adset:%')`, [orgId]);
   for (const k of inflight.keys()) if (k.startsWith(`${orgId}|campaign:`) || k.startsWith(`${orgId}|adset:`)) inflight.delete(k);
 }
-async function cached3(ctx, orgId, key, ttlSec, load) {
+var FRESH_MIN_SEC = 10;
+async function cached3(ctx, orgId, key, ttlSec, load, fresh = false) {
   const r = await ctx.db.query(
     "SELECT data, EXTRACT(EPOCH FROM (now() - fetched_at))::int AS age FROM meta_insights_cache WHERE org_id = $1 AND cache_key = $2",
     [orgId, key]
@@ -96920,6 +96921,7 @@ async function cached3(ctx, orgId, key, ttlSec, load) {
     }
     return p;
   };
+  if (fresh && (!row || row.age >= FRESH_MIN_SEC)) return refresh();
   if (row && row.age <= ttlSec) return overlay(orgId, key, row.data, false);
   if (row && row.age <= STALE_MAX_SEC) {
     refresh().catch((e) => handleMetaError(ctx, orgId, e).catch(() => ctx.log.warn({ err: String(e), key }, "atualiza\xE7\xE3o da Meta em segundo plano falhou")));
@@ -96939,12 +96941,12 @@ async function accountDaily(ctx, orgId, since, until) {
     return handleMetaError(ctx, orgId, e);
   }
 }
-async function entities(ctx, orgId, level, since, until, campaignIds = [], adsetIds = []) {
+async function entities(ctx, orgId, level, since, until, campaignIds = [], adsetIds = [], fresh = false) {
   const conn = await getConnection(ctx, orgId);
   if (!conn || !conn.accountId || conn.status !== "active") return null;
   try {
     const key = `${level}:${conn.accountId}:${since}:${until}:${campaignIds.join(",")}${adsetIds.length ? `:${adsetIds.join(",")}` : ""}`;
-    const raw = await cached3(ctx, orgId, key, Math.min(ttlFor(until), 120), () => level === "campaign" ? conn.client.campaigns(conn.accountId, since, until) : level === "adset" ? conn.client.adsets(conn.accountId, since, until, campaignIds) : conn.client.ads(conn.accountId, since, until, campaignIds, adsetIds));
+    const raw = await cached3(ctx, orgId, key, Math.min(ttlFor(until), 120), () => level === "campaign" ? conn.client.campaigns(conn.accountId, since, until) : level === "adset" ? conn.client.adsets(conn.accountId, since, until, campaignIds) : conn.client.ads(conn.accountId, since, until, campaignIds, adsetIds), fresh);
     const currency = conn.accountCurrency ?? "BRL";
     const rows = raw.map((c) => ({
       ...metricsFromInsight(c.insights?.data?.[0]),
@@ -97082,11 +97084,13 @@ function metaRoutes(app, ctx) {
     const q = parse5(periodQuery.extend({
       level: external_exports.enum(["campaign", "adset", "ad"]).default("campaign"),
       campaignIds: external_exports.string().optional(),
-      adsetIds: external_exports.string().optional()
+      adsetIds: external_exports.string().optional(),
+      /** botão "Atualizar": busca na Meta na hora, sem usar o cache */
+      fresh: external_exports.enum(["1", "true"]).optional()
     }), req.query);
     const w = reportWindow(q.preset, a.org.timezone, { since: q.since, until: q.until });
     const ids = (v) => (v ?? "").split(",").map((s) => s.replace(/\D+/g, "")).filter(Boolean);
-    return campaignReport(ctx, a.org, q.level, w, ids(q.campaignIds), q.level === "ad" ? ids(q.adsetIds) : []);
+    return campaignReport(ctx, a.org, q.level, w, ids(q.campaignIds), q.level === "ad" ? ids(q.adsetIds) : [], !!q.fresh);
   });
   const entityParams = external_exports.object({ id: external_exports.string().regex(/^\d{5,30}$/) });
   async function client(orgId) {
@@ -97143,11 +97147,11 @@ function metaRoutes(app, ctx) {
     return { ok: true, amountMinor: minor.toString(), currency: cur, exponent: currencyExponent(cur) };
   });
 }
-async function campaignReport(ctx, org, level, w, campaignIds = [], adsetIds = []) {
+async function campaignReport(ctx, org, level, w, campaignIds = [], adsetIds = [], fresh = false) {
   const q = { level };
   let data;
   try {
-    data = await entities(ctx, org.id, q.level, w.since, w.until, campaignIds, adsetIds);
+    data = await entities(ctx, org.id, q.level, w.since, w.until, campaignIds, adsetIds, fresh);
   } catch (e) {
     metaError(e);
   }
