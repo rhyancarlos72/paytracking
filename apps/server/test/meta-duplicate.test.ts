@@ -72,22 +72,4 @@ describe('duplicar campanha/conjunto na Meta', () => {
     expect(JSON.parse(b.get('creative')!)).toEqual({ creative_id: '777000' });
     expect([b.get('name'), b.get('status')]).toEqual(['Criativo 03 - Cópia', 'ACTIVE']);
   });
-  it('anúncio: cópia no mesmo conjunto, já ativa; se a Meta recusar, recria com o mesmo criativo', async () => {
-    const acc = await newAccount(env);
-    await env.db.query(`INSERT INTO meta_connections(org_id, access_token_enc, selected_ad_account_id, ad_account_currency, status) VALUES ($1, $2, 'act_9', 'BRL', 'active')`, [acc.orgId, env.ctx.box.encrypt('TOK')]);
-    env.fake.on(/\/120220000000080\/copies$/, () => json(200, { copied_ad_id: '120220000000081' }));
-    const start = env.fake.calls.length;
-    expect((await acc.client.post('/v1/meta/entities/120220000000080/duplicate', { type: 'ad' })).data)
-      .toMatchObject({ ok: true, newId: '120220000000081', adsets: 0, ads: 1, failed: 0 });
-    const copy = env.fake.calls.slice(start).find((c) => /120220000000080\/copies$/.test(c.url))!;
-    expect(new URLSearchParams(copy.body!).get('status_option')).toBe('ACTIVE');
-
-    env.fake.on(/\/120220000000090\/copies$/, () => json(400, { error: { code: 100, message: 'aprimoramentos padrão descontinuado' } }));
-    env.fake.on(/\/120220000000090\?/, () => json(200, { adset_id: '120210000000090', name: 'Vídeo 2', status: 'PAUSED', account_id: '556', creative: { id: '888' } }));
-    env.fake.on(/\/act_556\/ads$/, () => json(200, { id: '120220000000091' }));
-    const s2 = env.fake.calls.length;
-    expect((await acc.client.post('/v1/meta/entities/120220000000090/duplicate', { type: 'ad' })).data).toMatchObject({ newId: '120220000000091', ads: 1 });
-    const b = new URLSearchParams(env.fake.calls.slice(s2).find((c) => c.method === 'POST' && /act_556\/ads$/.test(c.url))!.body!);
-    expect([b.get('adset_id'), b.get('status'), JSON.parse(b.get('creative')!).creative_id]).toEqual(['120210000000090', 'ACTIVE', '888']);
-  });
 });

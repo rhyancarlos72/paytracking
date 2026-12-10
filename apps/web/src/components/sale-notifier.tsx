@@ -3,7 +3,7 @@ import { Volume2 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { get, qs } from '../lib/api';
 import { money, PROVIDER_LABEL } from '../lib/format';
-import { armAutoUnlock, audioUnlocked, loadSettings, onSoundChange, playSaleSound, syncAccountSound, tabWasDiscarded, unlockAudio } from '../lib/sale-sound';
+import { armAutoUnlock, audioUnlocked, loadSettings, onSoundChange, playSaleSound, syncAccountSound, unlockAudio } from '../lib/sale-sound';
 import { useSession } from '../lib/session';
 import { useToast } from './toast';
 import { mask } from '../lib/privacy';
@@ -56,13 +56,6 @@ export function useSaleNotifier(enabled = true) {
   useEffect(() => {
     if (!enabled) return; // painel bloqueado (assinatura vencida): não consulta o feed de vendas
     armAutoUnlock();
-    // aba recarregada pelo Chrome (Economia de memória): é isso que "desliga" o som sozinho
-    setTimeout(() => {
-      if (!tabWasDiscarded() || !loadSettings().enabled || audioUnlocked()) return;
-      try { if (sessionStorage.getItem('pt_discard_tip')) return; sessionStorage.setItem('pt_discard_tip', '1'); } catch { /* sem storage */ }
-      toastRef.current.info('O Chrome desligou esta aba para economizar memória',
-        'Por isso o som de vendas desligou. Para não acontecer mais: Configurações do Chrome → Desempenho → "Sempre manter estes sites ativos" → Adicionar → paytracking.com.br. Clique em qualquer lugar para religar o som agora.');
-    }, 1500);
     void syncAccountSound(); // som salvo na conta vira o principal neste aparelho
     let stopped = false;
     let timer: ReturnType<typeof setTimeout> | undefined;

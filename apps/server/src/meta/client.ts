@@ -163,20 +163,6 @@ export class MetaClient {
     return this.getAll(`/${accountId}/adsets`, params);
   }
 
-  /** Anúncios da conta, opcionalmente só de algumas campanhas ou conjuntos. */
-  ads(accountId: string, since: string, until: string, campaignIds: string[] = [], adsetIds: string[] = []) {
-    const params: Record<string, string> = {
-      fields: `id,name,status,effective_status,campaign_id,campaign{name},adset_id,adset{name},insights.time_range(${JSON.stringify({ since, until })}){${INSIGHT_FIELDS}}`,
-      limit: '500',
-    };
-    const filter = [
-      ...(campaignIds.length ? [{ field: 'campaign.id', operator: 'IN', value: campaignIds }] : []),
-      ...(adsetIds.length ? [{ field: 'adset.id', operator: 'IN', value: adsetIds }] : []),
-    ];
-    if (filter.length) params.filtering = JSON.stringify(filter);
-    return this.getAll(`/${accountId}/ads`, params);
-  }
-
   updateStatus(id: string, status: 'ACTIVE' | 'PAUSED') {
     return this.request('POST', `/${id}`, { status });
   }
@@ -188,8 +174,7 @@ export class MetaClient {
    * apontando para a cópia (mantendo o status de origem: o que estava pausado continua pausado).
    * Itens excluídos/arquivados não são copiados. Pode ser repetido quantas vezes quiser.
    */
-  async duplicate(id: string, type: 'campaign' | 'adset' | 'ad'): Promise<{ newId: string; adsets: number; ads: number; failed: number; firstError: string | null }> {
-    if (type === 'ad') return this.duplicateAd(id);
+  async duplicate(id: string, type: 'campaign' | 'adset'): Promise<{ newId: string; adsets: number; ads: number; failed: number; firstError: string | null }> {
     const top = await this.request('POST', `/${id}/copies`, { status_option: 'ACTIVE', deep_copy: 'false' });
     const newId = String(top?.copied_campaign_id ?? top?.copied_adset_id ?? top?.id ?? '');
     if (!newId) throw new MetaApiError('A Meta não devolveu o ID da cópia.', null, 0);
@@ -225,32 +210,8 @@ export class MetaClient {
     return out;
   }
 
-  /**
-   * Anúncio duplicado no MESMO conjunto, já ativo. Usa o mesmo criativo/post (curtidas e comentários
-   * continuam juntos). Se a Meta recusar a cópia direta (campos de criativo descontinuados), cria o
-   * anúncio reaproveitando o criativo.
-   */
-  private async duplicateAd(id: string) {
-    const out = { newId: '', adsets: 0, ads: 0, failed: 0, firstError: null as string | null };
-    try {
-      const r = await this.request('POST', `/${id}/copies`, { status_option: 'ACTIVE' });
-      out.newId = String(r?.copied_ad_id ?? r?.id ?? '');
-    } catch (e) {
-      const src = await this.request('GET', `/${id}`, { fields: 'adset_id' });
-      const adset = String(src?.adset_id ?? '');
-      if (!adset) throw e;
-      try {
-        const r = await this.adFromSameCreative(id, adset, 'ACTIVE');
-        out.newId = String(r?.id ?? '');
-      } catch (e2) { throw e2 instanceof MetaApiError && e2.httpStatus > 0 ? e2 : e; }
-    }
-    if (!out.newId) throw new MetaApiError('A Meta não devolveu o ID da cópia.', null, 0);
-    out.ads = 1;
-    return out;
-  }
-
   /** Anúncio novo no conjunto `toAdset` usando o criativo já existente do anúncio `adId` (mesmo nome + " - Cópia", mesmo status). */
-  private async adFromSameCreative(adId: string, toAdset: string, forceStatus?: 'ACTIVE') {
+  private async adFromSameCreative(adId: string, toAdset: string) {
     const src = await this.request('GET', `/${adId}`, { fields: 'name,status,account_id,creative{id},tracking_specs' });
     const creativeId = src?.creative?.id;
     const account = String(src?.account_id ?? '').replace(/\D+/g, '');
@@ -259,7 +220,7 @@ export class MetaClient {
       name: `${String(src.name ?? 'Anúncio').slice(0, 380)} - Cópia`,
       adset_id: toAdset,
       creative: JSON.stringify({ creative_id: String(creativeId) }),
-      status: forceStatus ?? (String(src.status ?? '').toUpperCase() === 'ACTIVE' ? 'ACTIVE' : 'PAUSED'),
+      status: String(src.status ?? '').toUpperCase() === 'ACTIVE' ? 'ACTIVE' : 'PAUSED',
     };
     if (Array.isArray(src.tracking_specs) && src.tracking_specs.length) params.tracking_specs = JSON.stringify(src.tracking_specs);
     return this.request('POST', `/act_${account}/ads`, params);
