@@ -188,6 +188,38 @@ import {
   log(`Pixel ${PIXEL_ID} • PageView ${pvId}${early ? ' (disparado pelo snippet)' : ''}`, 'ok');
   sendToServer('page_view', pvId);
 
+  // ---- Troca de rota sem recarregar (sites de página única): com o PageView automático da Meta desligado
+  // (disablePushState, que vinha sem event_id), o PayTracking envia o PageView — navegador e CAPI com o mesmo id.
+  // Só quando o caminho muda: rolar até um #âncora não é uma página nova.
+  if ((window as any).fbq?.disablePushState === true) {
+    let lastPath = location.pathname + location.search;
+    const onRoute = () => {
+      const now = location.pathname + location.search;
+      if (now === lastPath) return;
+      lastPath = now;
+      const id = genEventId();
+      trackPixel('PageView', {}, id);
+      sendToServer('page_view', id);
+      log(`Pixel ${PIXEL_ID} • PageView (nova rota) ${id}`, 'ok');
+    };
+    try {
+      const h = history as History & { __ptWrapped?: boolean };
+      if (!h.__ptWrapped) {
+        h.__ptWrapped = true;
+        for (const k of ['pushState', 'replaceState'] as const) {
+          const orig = h[k];
+          h[k] = function (this: History, ...a: Parameters<History['pushState']>) {
+            const r = orig.apply(this, a);
+            window.dispatchEvent(new Event('pt:route'));
+            return r;
+          } as History['pushState'];
+        }
+      }
+      window.addEventListener('pt:route', onRoute);
+      window.addEventListener('popstate', onRoute);
+    } catch { /* navegador antigo: segue só com o PageView do carregamento */ }
+  }
+
   // ---- InitiateCheckout
   const absolute = (u: string) => { try { return new URL(u, location.href).href; } catch { return ''; } };
   const matchesRule = (target: string) => {

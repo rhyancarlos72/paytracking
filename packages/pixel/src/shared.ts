@@ -252,6 +252,8 @@ export function loadFbq(): void {
   n.loaded = true;
   n.version = '2.0';
   n.queue = [];
+  // sem PageView automático (sem event_id) quando o endereço muda sem recarregar, ex.: link para #oferta
+  n.disablePushState = true;
   const t = document.createElement('script');
   t.async = true;
   t.src = 'https://connect.facebook.net/en_US/fbevents.js';

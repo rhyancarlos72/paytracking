@@ -25,6 +25,24 @@ describe('carga: pedidos nunca ficam presos esperando a Meta', () => {
     expect(calls).toBe(1);
   });
 
+  it('"Atualizar" (fresh=1) traz o gasto novo da Meta no PRIMEIRO clique, sem esperar o cache vencer', async () => {
+    const acc = await connected();
+    const spend = (v: string) => ({ data: [{ id: '120000000000001', name: 'Black', status: 'ACTIVE', insights: { data: [{ spend: v, impressions: '1', clicks: '1' }] } }] });
+    env.fake.on(/act_55\/campaigns/, () => json(200, spend('10.00')));
+    env.fake.on(/act_55\/adsets/, () => json(200, { data: [] }));
+    expect((await acc.client.get('/v1/meta/campaigns?preset=today')).data.rows[0].spendMinor).toBe('1000');
+    env.fake.reset();
+    env.fake.on(/act_55\/campaigns/, () => json(200, spend('25.50')));
+    env.fake.on(/act_55\/adsets/, () => json(200, { data: [] }));
+    // sem "Atualizar": dentro dos 2 min continua o valor guardado
+    expect((await acc.client.get('/v1/meta/campaigns?preset=today')).data.rows[0].spendMinor).toBe('1000');
+    // cliques repetidos em menos de 10 s não martelam a Meta
+    expect((await acc.client.get('/v1/meta/campaigns?preset=today&fresh=1')).data.rows[0].spendMinor).toBe('1000');
+    await env.db.query(`UPDATE meta_insights_cache SET fetched_at = now() - interval '15 seconds' WHERE org_id = $1`, [acc.orgId]);
+    expect((await acc.client.get('/v1/meta/campaigns?preset=today&fresh=1')).data.rows[0].spendMinor).toBe('2550');
+    expect((await acc.client.get('/v1/meta/campaigns?preset=today')).data.rows[0].spendMinor).toBe('2550');
+  });
+
   it('dado vencido aparece NA HORA (Meta lenta) e é atualizado em segundo plano', async () => {
     const acc = await connected();
     env.fake.on(/act_55\/campaigns/, () => json(200, campaigns('Antigo')));

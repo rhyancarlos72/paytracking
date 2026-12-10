@@ -144,7 +144,16 @@ export function armAutoUnlock() {
   window.addEventListener('focus', reviveIfCreated);
   window.addEventListener('pageshow', reviveIfCreated);
   setInterval(reviveIfCreated, 20_000);
+  // já tenta ligar ao abrir: Firefox/Safari com "Reprodução automática: permitir" no site, o app instalado
+  // e o Chrome com o site já usado com som liberam sem clique. Se o navegador recusar, o "Ativar som" aparece.
+  if (loadSettings().enabled) void unlockAudio();
 }
+
+/**
+ * true quando o Chrome descarregou a aba em segundo plano (Economia de memória) e ela foi recarregada:
+ * a página perde a permissão de som até o próximo clique.
+ */
+export const tabWasDiscarded = () => !!(document as Document & { wasDiscarded?: boolean }).wasDiscarded;
 
 async function decode(dataUrl: string): Promise<AudioBuffer> {
   const c = audio();

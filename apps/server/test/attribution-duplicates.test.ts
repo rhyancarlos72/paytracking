@@ -42,5 +42,20 @@ describe('vendas rastreadas com conjuntos/campanhas de nomes repetidos (cópias 
     const camps = (await acc.client.get('/v1/meta/campaigns?preset=today&level=campaign')).data.rows;
     expect(byId(camps, '120200000000002')).toBe(2);
     expect(byId(camps, '120200000000001')).toBe(0);
+
+    // nível anúncio: casa pelo utm_content (nome|ID do anúncio), filtrando pelo conjunto
+    env.fake.on(/act_9\/ads\b/, () => json(200, { data: [
+      { id: '120220000000001', name: 'Criativo 1', status: 'PAUSED', effective_status: 'PAUSED', adset_id: '120210000000001', adset: { name: 'G4A' }, campaign_id: '120200000000001', campaign: { name: 'G4A' }, insights: ins('0') },
+      { id: '120220000000002', name: 'Criativo 1', status: 'ACTIVE', effective_status: 'ACTIVE', adset_id: '120210000000002', adset: { name: 'G4A' }, campaign_id: '120200000000002', campaign: { name: 'G4A' }, insights: ins('10.05') },
+      { id: '120220000000003', name: 'G4A', status: 'ACTIVE', effective_status: 'ACTIVE', adset_id: '120210000000002', adset: { name: 'G4A' }, campaign_id: '120200000000002', campaign: { name: 'G4A' }, insights: ins('1') },
+    ] }));
+    const start = env.fake.calls.length;
+    const ads = (await acc.client.get('/v1/meta/campaigns?preset=today&level=ad&adsetIds=120210000000002')).data.rows;
+    expect(byId(ads, '120220000000002')).toBe(2);
+    expect(byId(ads, '120220000000001')).toBe(0);
+    expect(byId(ads, '120220000000003')).toBe(0); // anúncio com o nome do conjunto/campanha não "rouba" a venda
+    expect(ads.find((r: any) => r.id === '120220000000002')).toMatchObject({ adsetName: 'G4A', adsetId: '120210000000002' });
+    const req = env.fake.calls.slice(start).find((c) => /act_9\/ads\b/.test(c.url))!;
+    expect(decodeURIComponent(req.url)).toContain('"field":"adset.id"');
   });
 });

@@ -143,12 +143,15 @@ export function metaRoutes(app: FastifyInstance, ctx: Ctx) {
   app.get('/v1/meta/campaigns', async (req) => {
     const a = requireRole(req, 'viewer');
     const q = parse(periodQuery.extend({
-      level: z.enum(['campaign', 'adset']).default('campaign'),
+      level: z.enum(['campaign', 'adset', 'ad']).default('campaign'),
       campaignIds: z.string().optional(),
+      adsetIds: z.string().optional(),
+      /** botão "Atualizar": busca na Meta na hora, sem usar o cache */
+      fresh: z.enum(['1', 'true']).optional(),
     }), req.query);
     const w = reportWindow(q.preset as PeriodPreset, a.org.timezone, { since: q.since, until: q.until });
-    const campaignIds = (q.campaignIds ?? '').split(',').map((s) => s.replace(/\D+/g, '')).filter(Boolean);
-    return campaignReport(ctx, a.org, q.level, w, campaignIds);
+    const ids = (v?: string) => (v ?? '').split(',').map((s) => s.replace(/\D+/g, '')).filter(Boolean);
+    return campaignReport(ctx, a.org, q.level, w, ids(q.campaignIds), q.level === 'ad' ? ids(q.adsetIds) : [], !!q.fresh);
   });
 
   const entityParams = z.object({ id: z.string().regex(/^\d{5,30}$/) });
@@ -174,7 +177,7 @@ export function metaRoutes(app: FastifyInstance, ctx: Ctx) {
   app.post('/v1/meta/entities/:id/duplicate', async (req) => {
     const a = requireRole(req, 'admin');
     const { id } = parse(entityParams, req.params);
-    const { type } = parse(z.object({ type: z.enum(['campaign', 'adset']) }), req.body);
+    const { type } = parse(z.object({ type: z.enum(['campaign', 'adset', 'ad']) }), req.body);
     const conn = await client(a.org.id);
     let res: Awaited<ReturnType<typeof conn.client.duplicate>> | undefined;
     try { res = await conn.client.duplicate(id, type); } catch (e) { metaError(e); }
@@ -206,13 +209,13 @@ export function metaRoutes(app: FastifyInstance, ctx: Ctx) {
  * /v1/meta/campaigns e pelo script de conferência scripts/check-pending).
  */
 export async function campaignReport(
-  ctx: Ctx, org: { id: string; timezone: string; reporting_currency: string }, level: 'campaign' | 'adset',
-  w: ReturnType<typeof reportWindow>, campaignIds: string[] = [],
+  ctx: Ctx, org: { id: string; timezone: string; reporting_currency: string }, level: 'campaign' | 'adset' | 'ad',
+  w: ReturnType<typeof reportWindow>, campaignIds: string[] = [], adsetIds: string[] = [], fresh = false,
 ) {
   const q = { level };
   let data;
   try {
-    data = await entities(ctx, org.id, q.level, w.since, w.until, campaignIds);
+    data = await entities(ctx, org.id, q.level, w.since, w.until, campaignIds, adsetIds, fresh);
   } catch (e) {
     metaError(e);
   }
@@ -249,9 +252,12 @@ export async function campaignReport(
   const rows = data.rows.map((r) => ({ id: r.id, name: r.name, rank: rankOf(r) }));
   for (const p of pays.rows) {
     // campo do próprio nível primeiro: conjunto = utm_medium ({{adset.name}}|{{adset.id}}), campanha = utm_campaign
-    const values: string[] = (q.level === 'adset'
-      ? [p.utm_medium, p.utm_content, p.utm_campaign, p.utm_term, p.utm_id]
-      : [p.utm_campaign, p.utm_id, p.utm_medium, p.utm_content, p.utm_term]).filter(Boolean);
+    // anúncio = utm_content ({{ad.name}}|{{ad.id}}); não usa campanha/conjunto, que podem ter o mesmo nome de um anúncio
+    const values: string[] = (q.level === 'ad'
+      ? [p.utm_content, p.utm_term, p.utm_id]
+      : q.level === 'adset'
+        ? [p.utm_medium, p.utm_content, p.utm_campaign, p.utm_term, p.utm_id]
+        : [p.utm_campaign, p.utm_id, p.utm_medium, p.utm_content, p.utm_term]).filter(Boolean);
     if (q.level === 'campaign') {
       // conjunto → campanha ("nome|id"): primeiro pelo ID do conjunto, depois pelo nome (campo do conjunto primeiro)
       const parts = [p.utm_medium, p.utm_content, p.utm_term].filter(Boolean)
@@ -297,7 +303,7 @@ export async function campaignReport(
     unattributed,
     rows: data.rows.map((r, i) => ({
       id: r.id, name: r.name, status: r.status, effectiveStatus: r.effectiveStatus, objective: r.objective,
-      campaignId: r.campaignId, campaignName: r.campaignName,
+      campaignId: r.campaignId, campaignName: r.campaignName, adsetId: r.adsetId, adsetName: r.adsetName,
       budget: r.dailyBudgetMinor != null
         ? { type: 'daily', amountMinor: r.dailyBudgetMinor, currency: data!.currency }
         : r.lifetimeBudgetMinor != null ? { type: 'lifetime', amountMinor: r.lifetimeBudgetMinor, currency: data!.currency } : null,
