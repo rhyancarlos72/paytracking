@@ -38590,6 +38590,15 @@ for (const p of px) {
     [p.id, days]
   );
   out({ trackingEvents: te.rows });
+  const host = await pool.query(
+    `SELECT (received_at AT TIME ZONE '${TZ}')::date AS dia, split_part(split_part(page_url, '//', 2), '?', 1) AS pagina,
+            count(*) FILTER (WHERE event_name='PageView')::int AS pv, count(*) FILTER (WHERE event_name='InitiateCheckout')::int AS ic,
+            round(100.0*count(*) FILTER (WHERE event_name='InitiateCheckout')/greatest(count(*) FILTER (WHERE event_name='PageView'),1),1) AS ic_pct
+       FROM tracking_events WHERE pixel_id = $1 AND received_at > now() - make_interval(days => $2) AND source='browser'
+        AND event_name IN ('PageView','InitiateCheckout') GROUP BY 1, 2 HAVING count(*) > 5 ORDER BY 1, 2`,
+    [p.id, days]
+  );
+  out({ porPagina: host.rows.map((r) => `${new Date(r.dia).toISOString().slice(5, 10)} ${r.pagina} pv=${r.pv} ic=${r.ic} (${r.ic_pct}%)`) });
   const hours = await pool.query(
     `SELECT date_trunc('hour', received_at AT TIME ZONE '${TZ}') AS hora, count(*) FILTER (WHERE event_name='PageView')::int AS pv,
             count(*) FILTER (WHERE event_name='InitiateCheckout')::int AS ic
@@ -38655,7 +38664,21 @@ for (const p of px) {
     out({ insights: rows.map((x) => {
       const lpv = Number((x.actions ?? []).find((a) => a.action_type === "landing_page_view")?.value ?? 0);
       const clicks = Number(x.inline_link_clicks ?? 0);
-      return { dia: x.date_start, gasto: x.spend, cliquesLink: clicks, lpv, connectRate: clicks ? Math.round(1e3 * lpv / clicks) / 10 : null };
+      const act = (t) => Number((x.actions ?? []).find((a) => a.action_type === t)?.value ?? 0);
+      const buy = act("offsite_conversion.fb_pixel_purchase") || act("purchase");
+      return {
+        dia: x.date_start,
+        gasto: x.spend,
+        impressoes: x.impressions,
+        ctr: x.ctr,
+        cpc: x.cpc,
+        cliquesLink: clicks,
+        lpv,
+        connectRate: clicks ? Math.round(1e3 * lpv / clicks) / 10 : null,
+        icMeta: act("offsite_conversion.fb_pixel_initiate_checkout") || act("initiate_checkout"),
+        comprasMeta: buy,
+        cpa: buy ? Math.round(100 * Number(x.spend) / buy) / 100 : null
+      };
     }) });
   } catch (e) {
     out({ insightsError: e.message });
