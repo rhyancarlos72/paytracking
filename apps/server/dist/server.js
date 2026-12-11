@@ -95226,30 +95226,36 @@ function pixelDto(p, ctx) {
   };
 }
 function snippets(api, p) {
-  const attrs = (extra) => {
-    const all = {
-      "data-key": p.public_key,
-      "data-pixel-id": p.meta_pixel_id,
-      "data-endpoint": `${api}/v1/collect`,
-      "data-currency": p.currency.trim(),
-      "data-country": p.country.trim(),
-      ...extra
-    };
-    return Object.entries(all).map(([k, v]) => `s.setAttribute(${JSON.stringify(k)},${JSON.stringify(v)});`).join("");
+  const esc4 = (v) => v.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
+  const tag = (extra) => {
+    const all = { "data-key": p.public_key, "data-pixel-id": p.meta_pixel_id };
+    if (p.currency.trim().toUpperCase() !== "BRL") all["data-currency"] = p.currency.trim();
+    if (p.country.trim().toUpperCase() !== "BR") all["data-country"] = p.country.trim();
+    Object.assign(all, extra);
+    const a = Object.entries(all).map(([k, v]) => ` ${k}="${esc4(v)}"`).join("");
+    return `<script async crossorigin="anonymous" src="${esc4(`${api}/pixel.js`)}"${a}></script>`;
   };
-  const hints = `<link rel="preconnect" href=${JSON.stringify(api)} crossorigin><link rel="preconnect" href="https://connect.facebook.net">`;
-  const boot2 = `!function(w,d,P){try{if(!w.fbq){var n=w.fbq=function(){n.callMethod?n.callMethod.apply(n,arguments):n.queue.push(arguments)};if(!w._fbq)w._fbq=n;n.push=n;n.loaded=!0;n.version="2.0";n.queue=[];var t=d.createElement("script");t.async=!0;t.src="https://connect.facebook.net/en_US/fbevents.js";var f=d.getElementsByTagName("script")[0];f&&f.parentNode?f.parentNode.insertBefore(t,f):d.head.appendChild(t)}w.fbq.disablePushState=!0;var g=w.__ptpvon=w.__ptpvon||{};if(g[P])return;g[P]=1;var c=w.crypto,i=c&&c.randomUUID?c.randomUUID():"evt_"+Date.now()+"_"+Math.random().toString(36).slice(2);var x="";try{var L=w.localStorage;x=L.getItem("pt_xid")||"";if(!x){x=c&&c.randomUUID?c.randomUUID():"xid_"+Date.now()+"_"+Math.random().toString(36).slice(2);L.setItem("pt_xid",x)}}catch(e){}w.fbq("init",P,x?{external_id:x}:{});w.fbq("trackSingle",P,"PageView",{},{eventID:i});(w.__ptpv=w.__ptpv||{})[P]=i}catch(e){}}(window,document,${JSON.stringify(p.meta_pixel_id)});`;
-  const wrap2 = (a) => `${hints}<script>${boot2}!function(){if((window.__ptpxl=window.__ptpxl||{})[${JSON.stringify(p.meta_pixel_id)}])return;window.__ptpxl[${JSON.stringify(p.meta_pixel_id)}]=1;var s=document.createElement("script");s.async=true;s.crossOrigin="anonymous";s.src=${JSON.stringify(`${api}/pixel.js`)};${a}document.head.appendChild(s)}();</script>`;
+  const boot2 = `!function(w,d,P){if((w.__ptpv=w.__ptpv||{})[P])return;
+if(!w.fbq){var n=w.fbq=function(){n.callMethod?n.callMethod.apply(n,arguments):n.queue.push(arguments)};if(!w._fbq)w._fbq=n;n.push=n;n.loaded=!0;n.version="2.0";n.queue=[];var t=d.createElement("script");t.async=!0;t.src="https://connect.facebook.net/en_US/fbevents.js";d.head.appendChild(t)}
+var c=w.crypto,u=function(p){return c&&c.randomUUID?c.randomUUID():p+Date.now()+"_"+Math.random().toString(36).slice(2)},i=w.__ptpv[P]=u("evt_"),x;try{var L=w.localStorage;x=L.pt_xid||(L.pt_xid=u("xid_"))}catch(e){}
+w.fbq("init",P,x?{external_id:x}:{});w.fbq("trackSingle",P,"PageView",{},{eventID:i})}(window,document,${JSON.stringify(p.meta_pixel_id)});`;
+  const wrap2 = (extra) => `<!-- PayTracking + Pixel da Meta -->
+<link rel="preconnect" href="${esc4(api)}" crossorigin>
+<script>
+${boot2}
+</script>
+${tag(extra)}`;
   const click = { "data-ic-click": "1" };
   if (p.ic_rule_type !== "none" && p.ic_rule_value) {
     click["data-ic-rule"] = p.ic_rule_type;
     click["data-ic-value"] = p.ic_rule_value;
   }
   return {
-    salesPage: wrap2(attrs({})),
-    salesPageWithClickIc: wrap2(attrs(click)),
-    checkoutPage: wrap2(attrs({ "data-ic-onload": "1" })),
-    globalCheckoutLoader: `${hints}<script src=${JSON.stringify(`${api}/checkout-loader.js`)} data-key=${JSON.stringify(p.public_key)} crossorigin="anonymous" defer></script>`
+    salesPage: wrap2({}),
+    salesPageWithClickIc: wrap2(click),
+    checkoutPage: wrap2({ "data-ic-onload": "1" }),
+    globalCheckoutLoader: `<link rel="preconnect" href="${esc4(api)}" crossorigin>
+<script src="${esc4(`${api}/checkout-loader.js`)}" data-key="${esc4(p.public_key)}" crossorigin="anonymous" defer></script>`
   };
 }
 async function loadPixel(ctx, orgId, id) {
