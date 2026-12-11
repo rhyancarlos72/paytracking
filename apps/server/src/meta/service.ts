@@ -65,7 +65,10 @@ const STALE_MAX_SEC = 24 * 3600;
 type EntityPatch = Partial<Record<'daily_budget' | 'lifetime_budget' | 'status' | 'effective_status', string>>;
 const PATCH_TTL_MS = 5 * 60_000;
 const patches = new Map<string, Array<{ id: string; patch: EntityPatch; at: number }>>();
-const isEntityKey = (key: string) => key.startsWith('campaign:') || key.startsWith('adset:');
+// campanhas, conjuntos e anúncios (o nível Anúncios tinha ficado de fora: ativar um anúncio voltava a mostrar "Pausado")
+const ENTITY_PREFIXES = ['campaign:', 'adset:', 'ad:'];
+const isEntityKey = (key: string) => ENTITY_PREFIXES.some((p) => key.startsWith(p));
+const ENTITY_SQL = `(cache_key LIKE 'campaign:%' OR cache_key LIKE 'adset:%' OR cache_key LIKE 'ad:%')`;
 
 function overlay<T>(orgId: string, key: string, data: T, fresh: boolean): T {
   const list = patches.get(orgId);
@@ -91,7 +94,7 @@ function overlay<T>(orgId: string, key: string, data: T, fresh: boolean): T {
 export async function patchEntity(ctx: Ctx, orgId: string, id: string, patch: EntityPatch) {
   patches.set(orgId, [...(patches.get(orgId) ?? []).filter((p) => p.id !== id), { id, patch, at: Date.now() }]);
   const r = await ctx.db.query<{ cache_key: string; data: unknown }>(
-    `SELECT cache_key, data FROM meta_insights_cache WHERE org_id = $1 AND (cache_key LIKE 'campaign:%' OR cache_key LIKE 'adset:%')`, [orgId]);
+    `SELECT cache_key, data FROM meta_insights_cache WHERE org_id = $1 AND ${ENTITY_SQL}`, [orgId]);
   for (const row of r.rows) {
     if (!Array.isArray(row.data) || !row.data.some((x: any) => String(x?.id) === id)) continue;
     const data = row.data.map((x: any) => (String(x?.id) === id ? { ...x, ...patch } : x));
@@ -101,8 +104,8 @@ export async function patchEntity(ctx: Ctx, orgId: string, id: string, patch: En
 
 /** Itens novos (cópia de campanha/conjunto): só as listas de campanhas e conjuntos precisam vir da Meta de novo. */
 export async function invalidateEntities(ctx: Ctx, orgId: string) {
-  await ctx.db.query(`DELETE FROM meta_insights_cache WHERE org_id = $1 AND (cache_key LIKE 'campaign:%' OR cache_key LIKE 'adset:%')`, [orgId]);
-  for (const k of inflight.keys()) if (k.startsWith(`${orgId}|campaign:`) || k.startsWith(`${orgId}|adset:`)) inflight.delete(k);
+  await ctx.db.query(`DELETE FROM meta_insights_cache WHERE org_id = $1 AND ${ENTITY_SQL}`, [orgId]);
+  for (const k of inflight.keys()) if (ENTITY_PREFIXES.some((p) => k.startsWith(`${orgId}|${p}`))) inflight.delete(k);
 }
 
 /** Pedido "Atualizar": ignora o cache, mas no máximo uma busca na Meta a cada FRESH_MIN_SEC por tela (limite de uso da Meta). */

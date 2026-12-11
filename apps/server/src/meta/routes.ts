@@ -169,7 +169,8 @@ export function metaRoutes(app: FastifyInstance, ctx: Ctx) {
     const conn = await client(a.org.id);
     try { await conn.client.updateStatus(id, status); } catch (e) { metaError(e); }
     // na hora, sem esperar a Meta recarregar tudo (antes: apagava o cache inteiro e a tela demorava)
-    await patchEntity(ctx, a.org.id, id, { status, effective_status: status });
+    // ativar: o status efetivo fica com a Meta (pode ser "conjunto/campanha pausada"); pausar: pausado na hora
+    await patchEntity(ctx, a.org.id, id, status === 'PAUSED' ? { status, effective_status: status } : { status });
     await audit(ctx, a.org.id, a.user.id, 'meta.status_changed', id, { status });
     return { ok: true, status };
   });

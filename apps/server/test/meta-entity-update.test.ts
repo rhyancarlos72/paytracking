@@ -63,3 +63,29 @@ describe('campanhas: orçamento e pausar/ativar aparecem na hora', () => {
     expect(row(await acc.client.get('/v1/meta/campaigns?preset=today')).status).toBe('PAUSED');
   });
 });
+
+describe('anúncios: ativar aparece na hora (o nível Anúncios ficava "Pausado")', () => {
+  const AD = '120220000000777';
+  const ads = (status: string, effective = status) => ({ data: [{ id: AD, name: 'Vídeo 1', status, effective_status: effective, adset_id: '120210000000777', adset: { name: 'Canecas 4' }, campaign_id: ID, campaign: { name: 'Canecas' }, insights: { data: [{ spend: '1.00', impressions: '1', clicks: '1' }] } }] });
+  const adRow = (r: any) => r.data.rows.find((x: any) => x.id === AD);
+
+  it('continua ativo mesmo com a Meta ainda devolvendo pausado, e mostra quando o conjunto acima está pausado', async () => {
+    const acc = await connected();
+    env.fake.on(/act_77\/ads/, () => json(200, ads('PAUSED')));
+    env.fake.on(new RegExp(`/${AD}(\\?|$)`), () => json(200, { success: true }));
+    const url = `/v1/meta/campaigns?preset=today&level=ad&campaignIds=${ID}`;
+    expect(adRow(await acc.client.get(url)).status).toBe('PAUSED');
+    expect((await acc.client.post(`/v1/meta/entities/${AD}/status`, { status: 'ACTIVE' })).status).toBe(200);
+    expect(adRow(await acc.client.get(url)).status).toBe('ACTIVE');
+    // leitura atrasada da Meta (ainda pausado) ao vencer o cache: continua ativo
+    await env.db.query(`UPDATE meta_insights_cache SET fetched_at = now() - interval '1 day' WHERE org_id = $1`, [acc.orgId]);
+    expect(adRow(await acc.client.get(url)).status).toBe('ACTIVE');
+    // a Meta confirma: anúncio ligado, mas o conjunto está pausado
+    env.fake.reset();
+    env.fake.on(/act_77\/ads/, () => json(200, ads('ACTIVE', 'ADSET_PAUSED')));
+    await env.db.query(`UPDATE meta_insights_cache SET fetched_at = now() - interval '1 day' WHERE org_id = $1`, [acc.orgId]);
+    const r = adRow(await acc.client.get(`${url}&fresh=1`));
+    expect(r.status).toBe('ACTIVE');
+    expect(r.effectiveStatus).toBe('ADSET_PAUSED');
+  });
+});

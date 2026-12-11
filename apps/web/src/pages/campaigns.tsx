@@ -83,7 +83,7 @@ export default function CampaignsPage() {
       const st = (v.body as { status: string }).status;
       await qc.cancelQueries({ queryKey: ['campaigns'] });
       qc.setQueriesData<Resp>({ queryKey: ['campaigns'] }, (old) => old && ({
-        ...old, rows: old.rows.map((r) => (r.id === v.id ? { ...r, status: st, effectiveStatus: st } : r)),
+        ...old, rows: old.rows.map((r) => (r.id === v.id ? { ...r, status: st, ...(st === 'PAUSED' ? { effectiveStatus: st } : {}) } : r)),
       }));
     },
     onSuccess: (d: any, v) => {
@@ -181,6 +181,13 @@ export default function CampaignsPage() {
     ? <>· <Name kind="conjunto" value={r.adsetName} /></>
     : r.campaignName ? <>· <Name kind="campanha" value={r.campaignName} /></> : null);
   const busyId = act.isPending ? act.variables?.id : undefined;
+  // ligado, mas sem rodar porque o conjunto ou a campanha acima está pausado (a Meta mostra "Desativado")
+  const heldBy = (r: Row, active: boolean) => {
+    const e = (r.effectiveStatus || '').toUpperCase();
+    if (!active || e === 'ACTIVE' || e === r.status) return null;
+    const by = e === 'ADSET_PAUSED' ? 'conjunto pausado' : e === 'CAMPAIGN_PAUSED' ? 'campanha pausada' : null;
+    return by ? <span className="text-warn"> · {by}</span> : null;
+  };
   const actions = (r: Row, active: boolean) => {
     const label = hideNames ? alias(kind, r.name) : r.name;
     const can = s.can('admin') && busyId !== r.id && !bulk;
@@ -387,7 +394,7 @@ export default function CampaignsPage() {
                                 {canDrill ? <button className="min-w-0 truncate text-left hover:text-primary" onClick={() => drill(r.id)}><Name kind={kind} value={r.name} /></button> : <Name kind={kind} value={r.name} className="min-w-0 truncate" />}
                               </p>
                               <p className="ml-[104px] truncate text-xs text-muted">
-                                <span className={active ? 'text-ok' : ''}>{active ? (fem ? 'Ativa' : 'Ativo') : (fem ? 'Pausada' : 'Pausado')}</span> {parentLine(r)}
+                                <span className={active ? 'text-ok' : ''}>{active ? (fem ? 'Ativa' : 'Ativo') : (fem ? 'Pausada' : 'Pausado')}</span>{heldBy(r, active)} {parentLine(r)}
                               </p>
                             </div>
                             <RoasPill roas={roas} />
@@ -436,7 +443,7 @@ export default function CampaignsPage() {
                                         : <span className="min-w-0 truncate font-semibold" title={hideNames ? alias(kind, r.name) : r.name}><Name kind={kind} value={r.name} /></span>}
                                     </div>
                                     <p className="mt-0.5 flex items-center gap-1.5 truncate text-xs text-muted">
-                                      <span className={clsx('inline-flex items-center gap-1', active ? 'text-ok' : '')}><span className={clsx('h-1.5 w-1.5 rounded-full', active ? 'bg-ok' : 'bg-subtle')} />{active ? (fem ? 'Ativa' : 'Ativo') : (fem ? 'Pausada' : 'Pausado')}</span>
+                                      <span className={clsx('inline-flex items-center gap-1', active ? 'text-ok' : '')}><span className={clsx('h-1.5 w-1.5 rounded-full', active ? 'bg-ok' : 'bg-subtle')} />{active ? (fem ? 'Ativa' : 'Ativo') : (fem ? 'Pausada' : 'Pausado')}</span>{heldBy(r, active)}
                                       {parentLine(r)}
                                     </p>
                                   </div>
