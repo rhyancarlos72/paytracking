@@ -53,42 +53,38 @@ export function pixelDto(p: PixelRow, ctx: Ctx) {
 
 /** Snippets de instalação — mesmos atributos data-* do pixel.js legado (compatível). */
 export function snippets(api: string, p: PixelRow) {
-  const attrs = (extra: Record<string, string>) => {
-    const all: Record<string, string> = {
-      'data-key': p.public_key, 'data-pixel-id': p.meta_pixel_id, 'data-endpoint': `${api}/v1/collect`,
-      'data-currency': p.currency.trim(), 'data-country': p.country.trim(), ...extra,
-    };
-    return Object.entries(all).map(([k, v]) => `s.setAttribute(${JSON.stringify(k)},${JSON.stringify(v)});`).join('');
+  const esc = (v: string) => v.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
+  // Atributos visíveis na própria tag. data-endpoint não vai mais: o pixel.js envia para o servidor de onde veio.
+  // Moeda e país só quando fogem do padrão (BRL / BR).
+  const tag = (extra: Record<string, string>) => {
+    const all: Record<string, string> = { 'data-key': p.public_key, 'data-pixel-id': p.meta_pixel_id };
+    if (p.currency.trim().toUpperCase() !== 'BRL') all['data-currency'] = p.currency.trim();
+    if (p.country.trim().toUpperCase() !== 'BR') all['data-country'] = p.country.trim();
+    Object.assign(all, extra);
+    const a = Object.entries(all).map(([k, v]) => ` ${k}="${esc(v)}"`).join('');
+    return `<script async crossorigin="anonymous" src="${esc(`${api}/pixel.js`)}"${a}></script>`;
   };
-  // preconnect: abre as conexões com o PayTracking e com a Meta enquanto a página ainda carrega;
-  // crossOrigin="anonymous" faz o script e o envio dos eventos usarem a MESMA conexão
-  const hints = `<link rel="preconnect" href=${JSON.stringify(api)} crossorigin><link rel="preconnect" href="https://connect.facebook.net">`;
   // Connect rate: a Meta só conta a "visualização da página de destino" quando o Pixel dela dispara o PageView.
-  // Antes, o PageView esperava o pixel.js chegar do nosso servidor e SÓ ENTÃO pedia o fbevents.js (duas viagens em
-  // série — quem fechava a página nesse meio-tempo virava clique sem visualização). Agora o próprio snippet carrega o
-  // Pixel da Meta e dispara o PageView na hora, com um event_id que o pixel.js reaproveita na CAPI (deduplicação).
-  // Se a página já tiver o Pixel da Meta instalado, o carregamento não se repete (if(!w.fbq)).
-  // external_id: o mesmo identificador do visitante que o pixel.js usa (localStorage pt_xid) vai já no init do PageView;
-  // o Pixel da Meta faz o SHA-256 sozinho e o resultado é idêntico ao enviado na CAPI (sem ele o PageView do
-  // navegador saía sem nenhum dado de correspondência).
-  // Snippet colado duas vezes (ou recarregado pelo construtor da página): só o primeiro dispara o PageView
-  // e carrega o pixel.js (__ptpvon / __ptpxl por pixel) — antes saíam 3 PageViews e a Meta acusava duplicidade.
-  // disablePushState: a Meta dispara sozinha um PageView SEM event_id quando o endereço muda sem recarregar
-  // (ex.: botão que rola para #oferta). Esses PageViews não têm par na CAPI e baixam a cobertura; o pixel.js
-  // envia ele mesmo o PageView (com event_id) quando a página troca de rota de verdade.
-  const boot = `!function(w,d,P){try{if(!w.fbq){var n=w.fbq=function(){n.callMethod?n.callMethod.apply(n,arguments):n.queue.push(arguments)};if(!w._fbq)w._fbq=n;n.push=n;n.loaded=!0;n.version="2.0";n.queue=[];var t=d.createElement("script");t.async=!0;t.src="https://connect.facebook.net/en_US/fbevents.js";var f=d.getElementsByTagName("script")[0];f&&f.parentNode?f.parentNode.insertBefore(t,f):d.head.appendChild(t)}w.fbq.disablePushState=!0;var g=w.__ptpvon=w.__ptpvon||{};if(g[P])return;g[P]=1;var c=w.crypto,i=c&&c.randomUUID?c.randomUUID():"evt_"+Date.now()+"_"+Math.random().toString(36).slice(2);var x="";try{var L=w.localStorage;x=L.getItem("pt_xid")||"";if(!x){x=c&&c.randomUUID?c.randomUUID():"xid_"+Date.now()+"_"+Math.random().toString(36).slice(2);L.setItem("pt_xid",x)}}catch(e){}w.fbq("init",P,x?{external_id:x}:{});w.fbq("trackSingle",P,"PageView",{},{eventID:i});(w.__ptpv=w.__ptpv||{})[P]=i}catch(e){}}(window,document,${JSON.stringify(p.meta_pixel_id)});`;
-  const wrap = (a: string) =>
-    `${hints}<script>${boot}!function(){if((window.__ptpxl=window.__ptpxl||{})[${JSON.stringify(p.meta_pixel_id)}])return;window.__ptpxl[${JSON.stringify(p.meta_pixel_id)}]=1;var s=document.createElement("script");s.async=true;s.crossOrigin="anonymous";s.src=${JSON.stringify(`${api}/pixel.js`)};${a}document.head.appendChild(s)}();</script>`;
+  // Por isso o PageView sai aqui, na hora, sem esperar o pixel.js chegar: código-base padrão da Meta + init com o
+  // external_id do visitante (localStorage pt_xid, o mesmo do pixel.js) + PageView com um event_id que o pixel.js
+  // reaproveita na CAPI (window.__ptpv = deduplicação). Esse mesmo __ptpv impede um segundo PageView se o trecho
+  // for colado duas vezes; o pixel.js carregado duas vezes também não repete nada (__ptpxrun).
+  const boot = `!function(w,d,P){if((w.__ptpv=w.__ptpv||{})[P])return;
+if(!w.fbq){var n=w.fbq=function(){n.callMethod?n.callMethod.apply(n,arguments):n.queue.push(arguments)};if(!w._fbq)w._fbq=n;n.push=n;n.loaded=!0;n.version="2.0";n.queue=[];var t=d.createElement("script");t.async=!0;t.src="https://connect.facebook.net/en_US/fbevents.js";d.head.appendChild(t)}
+var c=w.crypto,u=function(p){return c&&c.randomUUID?c.randomUUID():p+Date.now()+"_"+Math.random().toString(36).slice(2)},i=w.__ptpv[P]=u("evt_"),x;try{var L=w.localStorage;x=L.pt_xid||(L.pt_xid=u("xid_"))}catch(e){}
+w.fbq("init",P,x?{external_id:x}:{});w.fbq("trackSingle",P,"PageView",{},{eventID:i})}(window,document,${JSON.stringify(p.meta_pixel_id)});`;
+  const wrap = (extra: Record<string, string>) =>
+    `<!-- PayTracking + Pixel da Meta -->\n<link rel="preconnect" href="${esc(api)}" crossorigin>\n<script>\n${boot}\n</script>\n${tag(extra)}`;
   const click: Record<string, string> = { 'data-ic-click': '1' };
   if (p.ic_rule_type !== 'none' && p.ic_rule_value) {
     click['data-ic-rule'] = p.ic_rule_type;
     click['data-ic-value'] = p.ic_rule_value;
   }
   return {
-    salesPage: wrap(attrs({})),
-    salesPageWithClickIc: wrap(attrs(click)),
-    checkoutPage: wrap(attrs({ 'data-ic-onload': '1' })),
-    globalCheckoutLoader: `${hints}<script src=${JSON.stringify(`${api}/checkout-loader.js`)} data-key=${JSON.stringify(p.public_key)} crossorigin="anonymous" defer></script>`,
+    salesPage: wrap({}),
+    salesPageWithClickIc: wrap(click),
+    checkoutPage: wrap({ 'data-ic-onload': '1' }),
+    globalCheckoutLoader: `<link rel="preconnect" href="${esc(api)}" crossorigin>\n<script src="${esc(`${api}/checkout-loader.js`)}" data-key="${esc(p.public_key)}" crossorigin="anonymous" defer></script>`,
   };
 }
 

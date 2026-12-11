@@ -1,7 +1,7 @@
 /**
  * PayTracking pixel.js v2 — Pixel da Meta + ponte para a CAPI com o MESMO event_id.
  * Compatível com os snippets do legado (mesmos atributos data-*):
- *   data-key, data-pixel-id, data-endpoint, data-currency, data-country,
+ *   data-key, data-pixel-id, data-endpoint (opcional: padrão <origem do pixel.js>/v1/collect), data-currency, data-country,
  *   data-ic-click, data-ic-rule, data-ic-value, data-ic-selector, data-ic-onload,
  *   data-ic-auto-text, data-ic-price, data-content-id, data-content-name, data-ic-url-pattern,
  *   data-test, data-token (legado), data-capture-pii (novo, padrão "1"), data-auto-config ("0" desliga os eventos automáticos da Meta).
@@ -17,13 +17,14 @@ import {
 (function () {
   let script = document.currentScript as HTMLScriptElement | null;
   if (!script || !script.getAttribute('data-pixel-id')) {
-    const list = document.querySelectorAll<HTMLScriptElement>('script[data-pixel-id][data-endpoint]');
+    const list = document.querySelectorAll<HTMLScriptElement>('script[data-pixel-id]');
     script = list[list.length - 1] ?? script;
   }
   if (!script) return;
   const attr = (n: string) => script!.getAttribute(n) ?? '';
   const PIXEL_ID = attr('data-pixel-id');
-  const ENDPOINT = attr('data-endpoint');
+  // sem data-endpoint (snippet novo): os eventos vão para o mesmo servidor de onde o pixel.js foi baixado
+  const ENDPOINT = attr('data-endpoint') || (() => { try { return new URL(script!.src).origin + '/v1/collect'; } catch { return ''; } })();
   const PUBLIC_KEY = attr('data-key');
   const LEGACY_TOKEN = attr('data-token');
   const KEY = PUBLIC_KEY || LEGACY_TOKEN;
@@ -50,7 +51,7 @@ import {
   const log = testPanel(TEST, 'PayTracking • teste de eventos');
 
   if (!PIXEL_ID || !ENDPOINT || !KEY) {
-    console.warn('[paytracking] faltam data-pixel-id, data-endpoint ou data-key');
+    console.warn('[paytracking] faltam data-pixel-id ou data-key');
     return;
   }
   // pixel.js carregado duas vezes para o mesmo pixel (snippet antigo colado 2x, plugin + snippet etc.):
@@ -182,43 +183,12 @@ import {
   // O snippet novo já disparou o PageView da Meta logo no início da página (connect rate) e guardou o event_id:
   // aqui só reaproveitamos esse id na CAPI (mesmo event_id = deduplicação). Snippet antigo: dispara normalmente.
   const early = (window as any).__ptpv?.[PIXEL_ID] as string | undefined;
+  // (o id fica guardado: é ele que impede o snippet colado duas vezes de disparar outro PageView;
+  // pixel.js carregado duas vezes já para acima, em __ptpxrun)
   const pvId = early || genEventId();
-  if (early) delete (window as any).__ptpv[PIXEL_ID]; // um único uso (pixel.js carregado duas vezes não reaproveita)
-  else trackPixel('PageView', {}, pvId);
+  if (!early) trackPixel('PageView', {}, pvId);
   log(`Pixel ${PIXEL_ID} • PageView ${pvId}${early ? ' (disparado pelo snippet)' : ''}`, 'ok');
   sendToServer('page_view', pvId);
-
-  // ---- Troca de rota sem recarregar (sites de página única): com o PageView automático da Meta desligado
-  // (disablePushState, que vinha sem event_id), o PayTracking envia o PageView — navegador e CAPI com o mesmo id.
-  // Só quando o caminho muda: rolar até um #âncora não é uma página nova.
-  if ((window as any).fbq?.disablePushState === true) {
-    let lastPath = location.pathname + location.search;
-    const onRoute = () => {
-      const now = location.pathname + location.search;
-      if (now === lastPath) return;
-      lastPath = now;
-      const id = genEventId();
-      trackPixel('PageView', {}, id);
-      sendToServer('page_view', id);
-      log(`Pixel ${PIXEL_ID} • PageView (nova rota) ${id}`, 'ok');
-    };
-    try {
-      const h = history as History & { __ptWrapped?: boolean };
-      if (!h.__ptWrapped) {
-        h.__ptWrapped = true;
-        for (const k of ['pushState', 'replaceState'] as const) {
-          const orig = h[k];
-          h[k] = function (this: History, ...a: Parameters<History['pushState']>) {
-            const r = orig.apply(this, a);
-            window.dispatchEvent(new Event('pt:route'));
-            return r;
-          } as History['pushState'];
-        }
-      }
-      window.addEventListener('pt:route', onRoute);
-      window.addEventListener('popstate', onRoute);
-    } catch { /* navegador antigo: segue só com o PageView do carregamento */ }
-  }
 
   // ---- InitiateCheckout
   const absolute = (u: string) => { try { return new URL(u, location.href).href; } catch { return ''; } };
