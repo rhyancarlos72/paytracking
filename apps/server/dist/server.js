@@ -97549,7 +97549,9 @@ var inflight = /* @__PURE__ */ new Map();
 var STALE_MAX_SEC = 24 * 3600;
 var PATCH_TTL_MS = 5 * 6e4;
 var patches = /* @__PURE__ */ new Map();
-var isEntityKey = (key) => key.startsWith("campaign:") || key.startsWith("adset:");
+var ENTITY_PREFIXES = ["campaign:", "adset:", "ad:"];
+var isEntityKey = (key) => ENTITY_PREFIXES.some((p) => key.startsWith(p));
+var ENTITY_SQL = `(cache_key LIKE 'campaign:%' OR cache_key LIKE 'adset:%' OR cache_key LIKE 'ad:%')`;
 function overlay(orgId, key, data, fresh) {
   const list2 = patches.get(orgId);
   if (!list2?.length || !isEntityKey(key) || !Array.isArray(data)) return data;
@@ -97575,7 +97577,7 @@ function overlay(orgId, key, data, fresh) {
 async function patchEntity(ctx, orgId, id, patch) {
   patches.set(orgId, [...(patches.get(orgId) ?? []).filter((p) => p.id !== id), { id, patch, at: Date.now() }]);
   const r = await ctx.db.query(
-    `SELECT cache_key, data FROM meta_insights_cache WHERE org_id = $1 AND (cache_key LIKE 'campaign:%' OR cache_key LIKE 'adset:%')`,
+    `SELECT cache_key, data FROM meta_insights_cache WHERE org_id = $1 AND ${ENTITY_SQL}`,
     [orgId]
   );
   for (const row of r.rows) {
@@ -97585,8 +97587,8 @@ async function patchEntity(ctx, orgId, id, patch) {
   }
 }
 async function invalidateEntities(ctx, orgId) {
-  await ctx.db.query(`DELETE FROM meta_insights_cache WHERE org_id = $1 AND (cache_key LIKE 'campaign:%' OR cache_key LIKE 'adset:%')`, [orgId]);
-  for (const k of inflight.keys()) if (k.startsWith(`${orgId}|campaign:`) || k.startsWith(`${orgId}|adset:`)) inflight.delete(k);
+  await ctx.db.query(`DELETE FROM meta_insights_cache WHERE org_id = $1 AND ${ENTITY_SQL}`, [orgId]);
+  for (const k of inflight.keys()) if (ENTITY_PREFIXES.some((p) => k.startsWith(`${orgId}|${p}`))) inflight.delete(k);
 }
 var FRESH_MIN_SEC = 10;
 async function cached3(ctx, orgId, key, ttlSec, load, fresh = false) {
@@ -97799,7 +97801,7 @@ function metaRoutes(app, ctx) {
     } catch (e) {
       metaError(e);
     }
-    await patchEntity(ctx, a.org.id, id, { status, effective_status: status });
+    await patchEntity(ctx, a.org.id, id, status === "PAUSED" ? { status, effective_status: status } : { status });
     await audit(ctx, a.org.id, a.user.id, "meta.status_changed", id, { status });
     return { ok: true, status };
   });

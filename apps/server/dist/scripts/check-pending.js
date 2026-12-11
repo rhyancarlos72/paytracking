@@ -40813,7 +40813,8 @@ var inflight = /* @__PURE__ */ new Map();
 var STALE_MAX_SEC = 24 * 3600;
 var PATCH_TTL_MS = 5 * 6e4;
 var patches = /* @__PURE__ */ new Map();
-var isEntityKey = (key) => key.startsWith("campaign:") || key.startsWith("adset:");
+var ENTITY_PREFIXES = ["campaign:", "adset:", "ad:"];
+var isEntityKey = (key) => ENTITY_PREFIXES.some((p) => key.startsWith(p));
 function overlay(orgId, key, data, fresh) {
   const list = patches.get(orgId);
   if (!list?.length || !isEntityKey(key) || !Array.isArray(data)) return data;
