@@ -4,7 +4,7 @@ import { brotliCompressSync, constants, gzipSync } from 'node:zlib';
 // Bundle autossuficiente: pacotes do workspace e dependências npm embutidos, para que a pasta
 // dist rode sozinha (hospedagens por painel podem publicar só a pasta de saída, sem node_modules).
 await build({
-  entryPoints: { server: 'src/server.ts', worker: 'src/worker-main.ts', 'scripts/migrate': 'src/scripts/migrate.ts', 'scripts/import-legacy': 'src/scripts/import-legacy.ts', 'scripts/check-pending': 'src/scripts/check-pending.ts', 'scripts/check-event-quality': 'src/scripts/check-event-quality.ts', 'scripts/db-summary': 'src/scripts/db-summary.ts', 'scripts/check-purchase-latency': 'src/scripts/check-purchase-latency.ts', 'scripts/check-daily-health': 'src/scripts/check-daily-health.ts', 'scripts/check-fbc': 'src/scripts/check-fbc.ts' },
+  entryPoints: { server: 'src/server.ts', worker: 'src/worker-main.ts', 'scripts/migrate': 'src/scripts/migrate.ts', 'scripts/import-legacy': 'src/scripts/import-legacy.ts', 'scripts/check-pending': 'src/scripts/check-pending.ts', 'scripts/check-event-quality': 'src/scripts/check-event-quality.ts', 'scripts/db-summary': 'src/scripts/db-summary.ts', 'scripts/check-purchase-latency': 'src/scripts/check-purchase-latency.ts', 'scripts/check-daily-health': 'src/scripts/check-daily-health.ts', 'scripts/check-fbc': 'src/scripts/check-fbc.ts', 'scripts/check-adsets': 'src/scripts/check-adsets.ts' },
   outdir: 'dist', bundle: true, platform: 'node', target: 'node22', format: 'esm', sourcemap: true,
   // pg-native é opcional no pg (só carregado se pedido); cpu-features é opcional no ssh2/mysql2
   external: ['pg-native', 'cpu-features'], logLevel: 'info',

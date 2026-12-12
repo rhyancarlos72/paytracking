@@ -1,0 +1,15 @@
+# Conferência avulsa (somente leitura): desempenho por campanha, conjunto e posicionamento. Roda uma vez e para.
+# Imprime só métricas de anúncio (nenhum dado de cliente).
+services:
+  check:
+    image: node:22-bookworm-slim
+    restart: "no"
+    working_dir: /app
+    command: ["node", "--env-file=/run/pt.env", "/app/scripts/check-adsets.js"]
+    environment:
+      NODE_ENV: production
+      PIXEL_MATCH: "8925994244120320"
+      DAYS: "7"
+    volumes:
+      - /opt/paytracking/app:/app:ro
+      - /opt/paytracking/pt.env:/run/pt.env:ro
