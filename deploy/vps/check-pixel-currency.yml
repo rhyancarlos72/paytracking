@@ -1,0 +1,14 @@
+# Conferência avulsa (somente leitura): moeda/país de cada pixel e moedas das vendas e eventos. Roda uma vez e para.
+# Imprime só configurações e contagens (nenhum dado de cliente).
+services:
+  check:
+    image: node:22-bookworm-slim
+    restart: "no"
+    working_dir: /app
+    command: ["node", "--env-file=/run/pt.env", "/app/scripts/check-pixel-currency.js"]
+    environment:
+      NODE_ENV: production
+      DAYS: "30"
+    volumes:
+      - /opt/paytracking/app:/app:ro
+      - /opt/paytracking/pt.env:/run/pt.env:ro
