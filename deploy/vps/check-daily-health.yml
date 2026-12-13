@@ -9,7 +9,7 @@ services:
     environment:
       NODE_ENV: production
       PIXEL_MATCH: "8925994244120320"
-      DAYS: "7"
+      DAYS: "10"
     volumes:
       - /opt/paytracking/app:/app:ro
       - /opt/paytracking/pt.env:/run/pt.env:ro
