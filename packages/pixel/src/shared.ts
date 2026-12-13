@@ -315,3 +315,42 @@ export function testPanel(enabled: boolean, title: string): (text: string, statu
     row(text, status);
   };
 }
+
+/**
+ * Mudança de endereço que só troca o #âncora (ex.: botão que rola até #oferta). Roteadores de hash
+ * (#/rota, #!rota) e mudanças de caminho/parâmetros NÃO contam — essas são páginas novas de verdade.
+ */
+export function isHashOnlyChange(from: string, to: string): boolean {
+  try {
+    const a = new URL(from);
+    const b = new URL(to, from);
+    if (a.origin + a.pathname + a.search !== b.origin + b.pathname + b.search) return false;
+    if (a.hash === b.hash) return false;
+    const route = (h: string) => /^#[!/]/.test(h);
+    return !route(a.hash) && !route(b.hash);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * O Pixel da Meta dispara um PageView automático (sem event_id) a cada popstate/pushState/replaceState.
+ * Quando só o #âncora muda (clique em <a href="#oferta">, voltar entre âncoras), o navegador dispara popstate
+ * e isso vira um PageView a mais da mesma página. Um ouvinte de captura no window roda antes do da Meta e
+ * interrompe o popstate só nesse caso (o evento hashchange do site continua normal). Instala uma vez por página.
+ */
+export function installHashOnlyGuard(): void {
+  const w = window as any;
+  if (w.__ptHashGuard) return;
+  w.__ptHashGuard = true;
+  let last = location.href;
+  try {
+    window.addEventListener('popstate', (e) => {
+      const now = location.href;
+      const hashOnly = isHashOnlyChange(last, now);
+      last = now;
+      if (hashOnly) e.stopImmediatePropagation();
+    }, true);
+    window.addEventListener('hashchange', () => { last = location.href; });
+  } catch { /* */ }
+}

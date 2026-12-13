@@ -11,7 +11,7 @@
  */
 import {
   ensureFbc, ensureFbp, fbq, genEventId, getCookie, getExternalId, getQueryParam, getStoredIc, getUtms,
-  loadFbq, readFormPii, send, setCookie, setStoredIc, sha256, testPanel, type Dict,
+  installHashOnlyGuard, loadFbq, readFormPii, send, setCookie, setStoredIc, sha256, testPanel, type Dict,
 } from './shared.js';
 
 (function () {
@@ -189,6 +189,13 @@ import {
   if (!early) trackPixel('PageView', {}, pvId);
   log(`Pixel ${PIXEL_ID} • PageView ${pvId}${early ? ' (disparado pelo snippet)' : ''}`, 'ok');
   sendToServer('page_view', pvId);
+
+  // ---- Âncora (#oferta etc.) não é página nova
+  // O Pixel da Meta dispara sozinho um PageView (sem event_id, sem par na CAPI) a cada mudança de endereço —
+  // inclusive quando só o #âncora muda, ao clicar num botão que rola até a oferta. Aqui essas mudanças
+  // "só de âncora" deixam de chegar ao gatilho da Meta; troca de caminho/parâmetros e roteadores de hash
+  // (#/rota, #!rota) seguem como antes. Uma vez por página, vale para todos os pixels.
+  installHashOnlyGuard();
 
   // ---- InitiateCheckout
   const absolute = (u: string) => { try { return new URL(u, location.href).href; } catch { return ''; } };
