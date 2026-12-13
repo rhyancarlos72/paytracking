@@ -334,23 +334,41 @@ export function isHashOnlyChange(from: string, to: string): boolean {
 }
 
 /**
- * O Pixel da Meta dispara um PageView automático (sem event_id) a cada popstate/pushState/replaceState.
- * Quando só o #âncora muda (clique em <a href="#oferta">, voltar entre âncoras), o navegador dispara popstate
- * e isso vira um PageView a mais da mesma página. Um ouvinte de captura no window roda antes do da Meta e
- * interrompe o popstate só nesse caso (o evento hashchange do site continua normal). Instala uma vez por página.
+ * O Pixel da Meta dispara um PageView automático (sem event_id, sem par na CAPI) a cada mudança de endereço —
+ * inclusive ao clicar num link que só troca o #âncora (botão que rola até #oferta). Para não contar a mesma
+ * página duas vezes, no clique em link "só de âncora" o pixel fica por ~1 s em trackSingleOnly: a Meta ignora
+ * disparos genéricos (o PageView automático) e segue aceitando os trackSingle, que são os que o PayTracking usa.
+ * (Interromper o popstate não basta: o ouvinte da Meta costuma ser registrado antes do nosso.)
+ * Uma vez por página; vale para todos os pixels carregados por pixel.js.
  */
-export function installHashOnlyGuard(): void {
+export function installHashOnlyGuard(pixelId: string): void {
   const w = window as any;
+  const ids: string[] = (w.__ptHashPixels ??= []);
+  if (!ids.includes(pixelId)) ids.push(pixelId);
   if (w.__ptHashGuard) return;
   w.__ptHashGuard = true;
-  let last = location.href;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const unmute = () => {
+    if (timer === undefined) return;
+    clearTimeout(timer);
+    timer = undefined;
+    for (const id of ids) fbq('set', 'trackSingleOnly', false, id);
+  };
+  const mute = () => {
+    if (timer === undefined) for (const id of ids) fbq('set', 'trackSingleOnly', true, id);
+    else clearTimeout(timer);
+    timer = setTimeout(unmute, 1000);
+  };
   try {
-    window.addEventListener('popstate', (e) => {
-      const now = location.href;
-      const hashOnly = isHashOnlyChange(last, now);
-      last = now;
-      if (hashOnly) e.stopImmediatePropagation();
+    document.addEventListener('click', (e) => {
+      const el = e.target as Element | null;
+      const a = el && typeof el.closest === 'function' ? (el.closest('a[href]') as HTMLAnchorElement | null) : null;
+      if (!a || (a.target && a.target !== '_self')) return;
+      if (isHashOnlyChange(location.href, a.href)) mute();
     }, true);
-    window.addEventListener('hashchange', () => { last = location.href; });
-  } catch { /* */ }
+    // a âncora já mudou: solta logo depois (o PageView automático da Meta sai no popstate, antes do hashchange)
+    window.addEventListener('hashchange', () => {
+      if (timer !== undefined) { clearTimeout(timer); timer = setTimeout(unmute, 200); }
+    });
+  } catch { /* navegador antigo: segue como antes */ }
 }

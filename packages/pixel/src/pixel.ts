@@ -190,12 +190,9 @@ import {
   log(`Pixel ${PIXEL_ID} • PageView ${pvId}${early ? ' (disparado pelo snippet)' : ''}`, 'ok');
   sendToServer('page_view', pvId);
 
-  // ---- Âncora (#oferta etc.) não é página nova
-  // O Pixel da Meta dispara sozinho um PageView (sem event_id, sem par na CAPI) a cada mudança de endereço —
-  // inclusive quando só o #âncora muda, ao clicar num botão que rola até a oferta. Aqui essas mudanças
-  // "só de âncora" deixam de chegar ao gatilho da Meta; troca de caminho/parâmetros e roteadores de hash
-  // (#/rota, #!rota) seguem como antes. Uma vez por página, vale para todos os pixels.
-  installHashOnlyGuard();
+  // ---- Âncora (#oferta etc.) não é página nova: clique em link "só de âncora" não gera o PageView
+  // automático da Meta (ver installHashOnlyGuard). Troca de caminho/parâmetros e roteadores (#/, #!) seguem iguais.
+  installHashOnlyGuard(PIXEL_ID);
 
   // ---- InitiateCheckout
   const absolute = (u: string) => { try { return new URL(u, location.href).href; } catch { return ''; } };
