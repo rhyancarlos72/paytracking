@@ -274,12 +274,13 @@ export function AppShell() {
       <header className="sticky top-0 z-20 flex h-16 items-center justify-between gap-3 border-b border-border/70 bg-bg/70 px-4 backdrop-blur-xl lg:px-8">
         <div className="flex items-center gap-2">
           <button onClick={() => setOpen(true)} className="rounded-lg p-1.5 text-muted hover:bg-surface-2 lg:hidden" aria-label="Abrir menu"><Menu className="h-5 w-5" /></button>
-          <span className="lg:hidden"><Logo /></span>
+          {/* celular estreito (< 400 px): só o símbolo, senão o logo + os botões passam da largura da tela */}
+          <span className="lg:hidden"><span className="min-[400px]:hidden"><Logo compact /></span><span className="hidden min-[400px]:inline"><Logo /></span></span>
           <button onClick={() => setPalette(true)} className="hidden h-9 w-72 items-center gap-2 rounded-xl border border-border bg-surface/70 px-3 text-[13px] text-muted shadow-sm transition hover:border-border-strong hover:text-fg lg:flex">
             <Search className="h-4 w-4" aria-hidden /><span className="flex-1 text-left">Buscar páginas e ações…</span><span className="kbd">{SHORTCUT}</span>
           </button>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex shrink-0 items-center gap-1 min-[400px]:gap-2">
           <SoundUnlockButton />
           <StatusPill />
           <button onClick={() => setPalette(true)} className="rounded-lg p-2 text-muted hover:bg-surface-2 hover:text-fg lg:hidden" aria-label="Buscar"><Search className="h-[18px] w-[18px]" /></button>
