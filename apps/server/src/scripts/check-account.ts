@@ -38,7 +38,7 @@ for (const [edge, fields] of [
     for (const r of rows) count[r.effective_status] = (count[r.effective_status] ?? 0) + 1;
     const recent = rows.filter((r) => r.updated_time && Date.now() - Date.parse(r.updated_time) < 3 * 86400000)
       .map((r) => ({ nome: r.name, camp: r.campaign?.name, status: r.effective_status, config: r.configured_status, alterado: r.updated_time }));
-    const problemas = rows.filter((r) => r.issues_info || r.ad_review_feedback || ['DISAPPROVED', 'WITH_ISSUES', 'PENDING_BILLING_INFO', 'ADSET_PAUSED', 'CAMPAIGN_PAUSED'].includes(r.effective_status) && r.configured_status === 'ACTIVE')
+    const problemas = rows.filter((r) => r.issues_info || r.ad_review_feedback || ['DISAPPROVED', 'WITH_ISSUES', 'PENDING_BILLING_INFO'].includes(r.effective_status))
       .slice(0, 40).map((r) => ({ nome: r.name, camp: r.campaign?.name, status: r.effective_status, issues: r.issues_info, review: r.ad_review_feedback }));
     out({ [edge]: { total: rows.length, porStatus: count, alteradosUltimos3Dias: recent.slice(0, 60), problemas } });
   } catch (e) { out({ [`${edge}Erro`]: (e as Error).message }); }
