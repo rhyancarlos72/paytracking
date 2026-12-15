@@ -13,7 +13,7 @@ import { emailLookupHash } from '../tracking/identity.js';
 const config = loadConfig();
 const pool = createPool(config.DATABASE_URL, 2);
 const ctx = createCtx(config, pool, { log: { info() {}, warn() {}, error() {} } });
-const out = (o: unknown) => console.log(JSON.stringify(o));
+const out = (o: unknown) => console.log(JSON.stringify(o, (_k, v) => (typeof v === 'bigint' ? v.toString() : v)));
 
 const email = String(process.env.LOOKUP_EMAIL ?? '').trim().toLowerCase();
 const days = Math.min(30, Math.max(1, Number(process.env.LOOKUP_DAYS ?? 7)));
