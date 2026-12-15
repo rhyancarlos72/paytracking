@@ -40,7 +40,23 @@ const MARK: Record<string, { letter: string; cls: string }> = {
   lowify: { letter: 'L', cls: 'bg-gradient-to-br from-teal-600 to-cyan-800' },
   wiapay: { letter: 'W', cls: 'bg-gradient-to-br from-pink-600 to-rose-800' },
 };
+// logos oficiais das plataformas (public/brands); `fill` = a imagem já é um quadrado colorido e ocupa o bloco todo
+const BRAND: Record<string, { src: string; fill?: boolean }> = {
+  kiwify: { src: '/brands/kiwify.svg' },
+  hotmart: { src: '/brands/hotmart.svg' },
+  cakto: { src: '/brands/cakto.svg' },
+  kirvano: { src: '/brands/kirvano.png' },
+  lowify: { src: '/brands/lowify.png', fill: true },
+};
 function ProviderMark({ provider, className }: { provider: string; className?: string }) {
+  const b = BRAND[provider];
+  if (b) {
+    return (
+      <span aria-hidden className={clsx('flex shrink-0 items-center justify-center overflow-hidden rounded-xl bg-white shadow-sm ring-1 ring-inset ring-black/10', className ?? 'h-11 w-11')}>
+        <img src={b.src} alt="" draggable={false} className={b.fill ? 'h-full w-full object-cover' : 'h-[68%] w-[68%] object-contain'} />
+      </span>
+    );
+  }
   const m = MARK[provider] ?? { letter: provider[0]?.toUpperCase() ?? '?', cls: 'bg-surface-3' };
   return (
     <span aria-hidden className={clsx('flex shrink-0 items-center justify-center rounded-xl text-sm font-bold text-white shadow-sm ring-1 ring-inset ring-white/10', m.cls, className ?? 'h-11 w-11')}>
