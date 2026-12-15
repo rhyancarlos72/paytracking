@@ -38336,7 +38336,7 @@ var ctx = createCtx(config2, pool, { log: { info() {
 }, warn() {
 }, error() {
 } } });
-var out = (o) => console.log(JSON.stringify(o));
+var out = (o) => console.log(JSON.stringify(o, (_k, v) => typeof v === "bigint" ? v.toString() : v));
 var email3 = String(process.env.LOOKUP_EMAIL ?? "").trim().toLowerCase();
 var days = Math.min(30, Math.max(1, Number(process.env.LOOKUP_DAYS ?? 7)));
 if (!email3.includes("@")) {
