@@ -22,7 +22,7 @@ export interface OrgSummary {
 
 export interface AuthContext {
   sessionId: string;
-  user: { id: string; email: string; name: string | null; isPlatformAdmin: boolean; emailVerified: boolean; hideEmail: boolean; hideNames: boolean; twoFactorEnabled: boolean };
+  user: { id: string; email: string; name: string | null; isPlatformAdmin: boolean; emailVerified: boolean; hideEmail: boolean; hideNames: boolean; twoFactorEnabled: boolean; phone: string | null; reminders: boolean };
   org: OrgSummary;
   role: Role;
 }
@@ -59,15 +59,28 @@ export function planState(org: Pick<OrgSummary, 'plan_status' | 'plan_expires_at
   return { status: expired ? ('expired' as const) : org.plan_status, daysLeft, blocked: expired };
 }
 
+/**
+ * WhatsApp: só dígitos, com DDI. Número brasileiro sem DDI (10–11 dígitos) ganha o 55.
+ * Vazio → null. Inválido → erro claro.
+ */
+export function normalizePhone(v: string | null | undefined): string | null {
+  const d = String(v ?? '').replace(/\D+/g, '').replace(/^00/, '');
+  if (!d) return null;
+  const full = d.length === 10 || d.length === 11 ? `55${d}` : d;
+  if (full.length < 12 || full.length > 15) throw badRequest('WhatsApp inválido. Use DDD + número, ex.: (11) 99999-8888.');
+  return full;
+}
+
 export async function createUserWithOrg(
   ctx: Ctx,
-  input: { email: string; password?: string; name?: string | null; orgName?: string | null; googleSub?: string },
+  input: { email: string; password?: string; name?: string | null; orgName?: string | null; googleSub?: string; phone?: string | null },
 ): Promise<{ userId: string; orgId: string }> {
   // conta criada pelo Google nasce sem senha conhecida (hash de um valor aleatório descartado);
   // se quiser, a pessoa cria uma senha depois em "Esqueci a senha"
   if (input.password === undefined && !input.googleSub) throw badRequest('Informe uma senha.');
   if (input.password !== undefined) validatePassword(input.password);
   const email = input.email.trim().toLowerCase();
+  const phone = normalizePhone(input.phone);
   const hash = await hashPassword(input.password ?? randomToken(32));
   const trialEnd = new Date(ctx.now().getTime() + ctx.config.PLAN_TRIAL_DAYS * 86_400_000);
   return tx(ctx.db, async (c) => {
@@ -76,9 +89,9 @@ export async function createUserWithOrg(
     // admin só com e-mail CONFIRMADO (Google já confirma); por senha, vira admin ao confirmar o e-mail
     const isAdmin = isPlatformAdminEmail(ctx, email, !!input.googleSub);
     const u = await c.query<{ id: string }>(
-      `INSERT INTO users(email, password_hash, name, is_platform_admin, google_sub, email_verified_at)
-       VALUES ($1, $2, $3, $4, $5, CASE WHEN $5::text IS NULL THEN NULL ELSE now() END) RETURNING id`,
-      [email, hash, input.name?.trim() || null, isAdmin, input.googleSub ?? null],
+      `INSERT INTO users(email, password_hash, name, is_platform_admin, google_sub, email_verified_at, phone, last_active_at)
+       VALUES ($1, $2, $3, $4, $5, CASE WHEN $5::text IS NULL THEN NULL ELSE now() END, $6, now()) RETURNING id`,
+      [email, hash, input.name?.trim() || null, isAdmin, input.googleSub ?? null, phone],
     );
     const userId = u.rows[0]!.id;
     const o = await c.query<{ id: string }>(
@@ -119,6 +132,7 @@ export async function createSession(ctx: Ctx, userId: string, meta: { ip?: strin
     'INSERT INTO sessions(id, user_id, active_org_id, ip, user_agent, expires_at) VALUES ($1, $2, $3, $4, $5, $6)',
     [sha256Hex(token), userId, meta.orgId ?? null, meta.ip ?? null, meta.ua?.slice(0, 300) ?? null, expires],
   );
+  await ctx.db.query('UPDATE users SET last_active_at = now() WHERE id = $1', [userId]);
   return { token, expires };
 }
 
@@ -155,7 +169,8 @@ export async function resolveSession(ctx: Ctx, token: string): Promise<AuthConte
   const id = sha256Hex(token);
   const r = await ctx.db.query(
     `SELECT s.id AS session_id, s.active_org_id, s.expires_at, s.last_seen_at,
-            u.id AS user_id, u.email, u.name, u.is_platform_admin, u.email_verified_at, u.hide_email, u.hide_names, u.totp_enabled_at
+            u.id AS user_id, u.email, u.name, u.is_platform_admin, u.email_verified_at, u.hide_email, u.hide_names, u.totp_enabled_at,
+            u.phone, u.marketing_opt_out_at
        FROM sessions s JOIN users u ON u.id = s.user_id
       WHERE s.id = $1 AND s.revoked_at IS NULL AND s.expires_at > now() AND u.blocked_at IS NULL`,
     [id],
@@ -177,12 +192,14 @@ export async function resolveSession(ctx: Ctx, token: string): Promise<AuthConte
       'UPDATE sessions SET last_seen_at = now(), expires_at = now() + make_interval(days => $2) WHERE id = $1',
       [id, ctx.config.SESSION_TTL_DAYS],
     );
+    await ctx.db.query('UPDATE users SET last_active_at = now() WHERE id = $1', [s.user_id]);
   }
   return {
     sessionId: s.session_id,
     user: {
       id: s.user_id, email: s.email, name: s.name, isPlatformAdmin: isPlatformAdminEmail(ctx, s.email, !!s.email_verified_at),
       emailVerified: !!s.email_verified_at, hideEmail: s.hide_email, hideNames: s.hide_names, twoFactorEnabled: !!s.totp_enabled_at,
+      phone: s.phone ?? null, reminders: !s.marketing_opt_out_at,
     },
     role: org.role,
     org: {

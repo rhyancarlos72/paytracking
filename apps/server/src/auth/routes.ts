@@ -5,7 +5,7 @@ import { hit, clear } from '../lib/rate-limit.js';
 import { badRequest, unauthorized } from '../lib/errors.js';
 import { auth, clearSessionCookie, clientIp, parse, setSessionCookie } from '../lib/http.js';
 import {
-  authenticate, consumeToken, createSession, createUserWithOrg, hashPassword, issueToken, onEmailVerified, planState,
+  authenticate, consumeToken, createSession, createUserWithOrg, hashPassword, issueToken, normalizePhone, onEmailVerified, planState,
   revokeSessions, validatePassword, verifyPassword,
 } from './service.js';
 import { hasTwoFactor, issueChallenge, securityAlert } from './two-factor.js';
@@ -29,6 +29,7 @@ export function authRoutes(app: FastifyInstance, ctx: Ctx) {
     await hit(ctx.db, `signup:ip:${clientIp(req)}`, 10, 3600);
     const body = parse(z.object({
       email, password: z.string(), name: z.string().trim().max(120).optional(), orgName: z.string().trim().max(120).optional(),
+      phone: z.string().trim().max(40).optional(),
       utms: z.record(z.string(), z.unknown()).optional(),
     }), req.body);
     const { userId, orgId } = await createUserWithOrg(ctx, body);
@@ -172,10 +173,17 @@ export function authRoutes(app: FastifyInstance, ctx: Ctx) {
 
   app.patch('/v1/auth/preferences', async (req) => {
     const a = auth(req);
-    const body = parse(z.object({ hideEmail: z.boolean().optional(), hideNames: z.boolean().optional(), name: z.string().trim().max(120).optional() }), req.body);
+    const body = parse(z.object({
+      hideEmail: z.boolean().optional(), hideNames: z.boolean().optional(), name: z.string().trim().max(120).optional(),
+      phone: z.string().trim().max(40).optional(), reminders: z.boolean().optional(),
+    }), req.body);
+    const phone = body.phone === undefined ? undefined : normalizePhone(body.phone);
     await ctx.db.query(
-      'UPDATE users SET hide_email = COALESCE($2, hide_email), name = COALESCE($3, name), hide_names = COALESCE($4, hide_names), updated_at = now() WHERE id = $1',
-      [a.user.id, body.hideEmail ?? null, body.name ?? null, body.hideNames ?? null],
+      `UPDATE users SET hide_email = COALESCE($2, hide_email), name = COALESCE($3, name), hide_names = COALESCE($4, hide_names),
+              phone = CASE WHEN $5::boolean THEN $6 ELSE phone END,
+              marketing_opt_out_at = CASE WHEN $7::boolean IS NULL THEN marketing_opt_out_at WHEN $7 THEN NULL ELSE COALESCE(marketing_opt_out_at, now()) END,
+              updated_at = now() WHERE id = $1`,
+      [a.user.id, body.hideEmail ?? null, body.name ?? null, body.hideNames ?? null, phone !== undefined, phone ?? null, body.reminders ?? null],
     );
     return { ok: true };
   });

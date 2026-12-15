@@ -1,13 +1,13 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import clsx from 'clsx';
-import { Bell, BellOff, BellRing, Copy, Download, KeyRound, Mail, MonitorSmartphone, Play, Send, Shield, Lock, ShieldCheck, Smartphone, Store, Trophy, Upload, UserPlus, UserRound, Users, Volume2 } from 'lucide-react';
+import { Bell, BellOff, BellRing, Copy, Download, KeyRound, Mail, MonitorSmartphone, Phone, Play, Send, Shield, Lock, ShieldCheck, Smartphone, Store, Trophy, Upload, UserPlus, UserRound, Users, Volume2 } from 'lucide-react';
 import QRCode from 'qrcode';
 import { useEffect, useRef, useState } from 'react';
 import { PageHeader } from '../components/shell';
 import { useToast } from '../components/toast';
 import { Badge, Button, Callout, Card, ConfirmButton, Field, Input, Select, Switch, Tabs } from '../components/ui';
 import { del, get, patch, post, put } from '../lib/api';
-import { dateTime, exponent, int, maskEmail, minorToNumber, money, pct, relative } from '../lib/format';
+import { dateTime, exponent, formatPhone, int, maskEmail, minorToNumber, money, pct, relative } from '../lib/format';
 import { ANDROID_APK_URL, canInstall, currentSubscription, endpointHash, isAndroid, isAndroidApp, isIOS, isStandalone, onInstallChange, permission, promptInstall, pushSupported, subscribe } from '../lib/push-client';
 import { customSound, loadSettings, onSoundChange, playSaleSound, PRESETS, removeCustomSound, saveSettings, setCustomSound, unlockAudio, type SoundPreset, type SoundSettings } from '../lib/sale-sound';
 import { useSession, type Role } from '../lib/session';
@@ -46,6 +46,7 @@ function Account() {
   const qc = useQueryClient();
   const toast = useToast();
   const [name, setName] = useState(s.user.name ?? '');
+  const [phone, setPhone] = useState(() => formatPhone(s.user.phone));
   const save = useMutation({ mutationFn: (b: object) => patch('/v1/auth/preferences', b), onSuccess: () => { toast.ok('Preferências salvas'); void qc.invalidateQueries({ queryKey: ['me'] }); }, onError: (e) => toast.err(e) });
   return (
     <div className="grid gap-6 lg:grid-cols-2">
@@ -59,6 +60,14 @@ function Account() {
           <div><p className="text-sm font-medium">Ocultar meu e-mail no painel</p><p className="text-xs text-muted">Útil para gravações de tela.</p></div>
           <Switch checked={s.user.hideEmail} label="Ocultar e-mail" onChange={(v) => save.mutate({ hideEmail: v })} />
         </div>
+        <div className="mt-3 flex items-center justify-between gap-4 rounded-xl border border-border bg-surface-2/40 p-4">
+          <div><p className="text-sm font-medium">Receber lembretes por e-mail</p><p className="text-xs text-muted">Avisamos se você ficar um tempo sem entrar no painel.</p></div>
+          <Switch checked={s.user.reminders !== false} label="Receber lembretes" onChange={(v) => save.mutate({ reminders: v })} />
+        </div>
+      </Card>
+      <Card title="WhatsApp" description="Para o suporte falar com você quando precisar." icon={<Phone />}
+        footer={<Button variant="primary" loading={save.isPending} disabled={phone.trim() === formatPhone(s.user.phone)} onClick={() => save.mutate({ phone: phone.trim() })}>Salvar WhatsApp</Button>}>
+        <Field label="Número com DDD" htmlFor="ph"><Input id="ph" type="tel" inputMode="tel" autoComplete="tel" placeholder="(11) 99999-8888" value={phone} onChange={(e) => setPhone(e.target.value)} /></Field>
       </Card>
     </div>
   );

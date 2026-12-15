@@ -68,3 +68,14 @@ export const STATUS_LABEL: Record<string, string> = {
 export const PROVIDER_LABEL: Record<string, string> = {
   checkout: 'Checkout próprio', kiwify: 'Kiwify', cakto: 'Cakto', kirvano: 'Kirvano', hotmart: 'Hotmart', lowify: 'Lowify', wiapay: 'Wiapay',
 };
+
+/** WhatsApp guardado como dígitos com DDI (5511999998888) → "(11) 99999-8888"; outros países: +DDI número */
+export function formatPhone(d: string | null | undefined): string {
+  const v = String(d ?? '').replace(/\D+/g, '');
+  if (!v) return '';
+  const br = v.startsWith('55') && (v.length === 12 || v.length === 13) ? v.slice(2) : null;
+  if (br) return br.length === 11 ? `(${br.slice(0, 2)}) ${br.slice(2, 7)}-${br.slice(7)}` : `(${br.slice(0, 2)}) ${br.slice(2, 6)}-${br.slice(6)}`;
+  return `+${v}`;
+}
+/** link do WhatsApp com a mensagem já escrita (abre o app/WhatsApp Web de quem clica) */
+export const whatsappLink = (phone: string, text: string) => `https://wa.me/${phone.replace(/\D+/g, '')}?text=${encodeURIComponent(text)}`;

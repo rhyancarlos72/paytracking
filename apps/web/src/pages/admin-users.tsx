@@ -1,11 +1,11 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import clsx from 'clsx';
-import { AlertTriangle, Ban, CheckCircle2, CreditCard, Mail, MonitorSmartphone, Search, ShieldCheck, Target, Unlock } from 'lucide-react';
+import { AlertTriangle, Ban, CheckCircle2, CreditCard, Mail, MessageCircle, MonitorSmartphone, Search, ShieldCheck, Target, Unlock } from 'lucide-react';
 import { useState } from 'react';
 import { useToast } from '../components/toast';
 import { Badge, Button, EmptyState, ErrorState, Input, Modal, Pager, Skeleton } from '../components/ui';
 import { get, post, qs } from '../lib/api';
-import { dateTime, int, money, PROVIDER_LABEL, relative } from '../lib/format';
+import { dateTime, formatPhone, int, money, PROVIDER_LABEL, relative, whatsappLink } from '../lib/format';
 
 interface Flag { code: string; label: string }
 interface AdminUser {
@@ -15,12 +15,22 @@ interface AdminUser {
   billing: { paidCount: number; paidTotalMinor: string; lastPaidAt: string | null };
   usage: { pixels: number; pixelsActive: number; providers: string[]; metaConnected: boolean; sales30d: number; events3d: number };
   flags: Flag[];
+  phone?: string | null;
+  reengage?: { stage: number; sentAt: string | null; optedOut: boolean };
 }
-interface ListResp { users: AdminUser[]; counts: { total: number; risk: number; blocked: number; paid: number; no_pixel: number }; page: number; pageSize: number }
+
+/** mensagem pronta para o WhatsApp: nome + link de entrar com o e-mail já preenchido */
+function waMessage(u: AdminUser): string {
+  const first = (u.name ?? '').trim().split(/\s+/)[0];
+  const link = `${location.origin}/entrar?email=${encodeURIComponent(u.email)}&utm_source=whatsapp&utm_medium=suporte`;
+  return `Oi${first ? `, ${first}` : ''}! Aqui é da equipe PayTracking 👋 Vi que faz um tempinho que você não entra no painel. Ficou alguma dúvida ou travou em alguma configuração? Posso te ajudar por aqui.\n\nPara entrar: ${link}\nSe não lembrar a senha, é só clicar em "Esqueci minha senha".`;
+}
+const REENGAGE_LABEL = ['', '1º lembrete enviado', '2º lembrete enviado'];
+interface ListResp { users: AdminUser[]; counts: { total: number; risk: number; blocked: number; paid: number; no_pixel: number; inactive?: number }; page: number; pageSize: number }
 
 const FILTERS = [
   { v: 'all', l: 'Todos', c: 'total' }, { v: 'risk', l: 'Sinais para conferir', c: 'risk' }, { v: 'paid', l: 'Pagantes', c: 'paid' },
-  { v: 'unpaid', l: 'Nunca pagaram' }, { v: 'trial', l: 'Em teste' }, { v: 'no_pixel', l: 'Sem pixel', c: 'no_pixel' }, { v: 'blocked', l: 'Bloqueados', c: 'blocked' },
+  { v: 'unpaid', l: 'Nunca pagaram' }, { v: 'trial', l: 'Em teste' }, { v: 'no_pixel', l: 'Sem pixel', c: 'no_pixel' }, { v: 'inactive', l: 'Inativos 7+ dias', c: 'inactive' }, { v: 'blocked', l: 'Bloqueados', c: 'blocked' },
 ] as const;
 
 const PLAN: Record<string, { l: string; tone: 'ok' | 'warn' | 'err' | 'info' | 'neutral' }> = {
@@ -88,11 +98,18 @@ export function AdminUsers() {
                     <td className="max-w-[260px]">
                       <p className="truncate font-semibold">{u.name ?? '—'}</p>
                       <p className="truncate text-xs text-muted">{u.email}</p>
+                      {u.phone && (
+                        <a href={whatsappLink(u.phone, waMessage(u))} target="_blank" rel="noopener noreferrer" onClick={(e) => e.stopPropagation()}
+                          className="mt-0.5 inline-flex items-center gap-1 text-xs font-semibold text-ok hover:underline" title="Abrir conversa no WhatsApp com mensagem pronta">
+                          <MessageCircle className="h-3.5 w-3.5" aria-hidden />{formatPhone(u.phone)}
+                        </a>
+                      )}
                       <div className="mt-1 flex flex-wrap gap-1">
                         {u.blocked && <Badge tone="err">Bloqueado</Badge>}
                         {u.google && <Badge tone="neutral">Google</Badge>}
                         {u.twoFactor && <Badge tone="ok">2FA</Badge>}
                         {!u.emailVerified && <Badge tone="warn">E-mail não confirmado</Badge>}
+                        {u.reengage && u.reengage.stage > 0 && <Badge tone="info">{REENGAGE_LABEL[u.reengage.stage] ?? 'Lembrete enviado'}</Badge>}
                       </div>
                     </td>
                     <td className="whitespace-nowrap text-[13px]">
@@ -165,7 +182,7 @@ function UserDetail({ id, onClose }: { id: string | null; onClose: () => void })
           <div className="grid gap-3 sm:grid-cols-3">
             <Info icon={<CreditCard />} title="Pagamento" lines={[u.billing.paidCount ? `${u.billing.paidCount}× · ${money(u.billing.paidTotalMinor, 'BRL')}` : 'Nunca pagou', u.billing.lastPaidAt ? `último em ${dateTime(u.billing.lastPaidAt)}` : (u.org ? `plano: ${PLAN[u.org.planStatus]?.l ?? u.org.planStatus}` : '')]} />
             <Info icon={<Target />} title="Configuração" lines={[u.usage.pixels ? `${u.usage.pixels} pixel(s), ${u.usage.pixelsActive} ativo(s)` : 'Sem pixel', u.usage.providers.length ? u.usage.providers.map((p) => PROVIDER_LABEL[p] ?? p).join(', ') : 'Sem integração', u.usage.metaConnected ? 'Meta Ads conectado' : 'Meta Ads não conectado']} />
-            <Info icon={<ShieldCheck />} title="Conta" lines={[u.google ? 'Entra com Google' : 'Entra com e-mail e senha', u.twoFactor ? '2 etapas ativa' : '2 etapas desligada', u.emailVerified ? 'E-mail confirmado' : 'E-mail NÃO confirmado']} />
+            <Info icon={<ShieldCheck />} title="Conta" lines={[u.google ? 'Entra com Google' : 'Entra com e-mail e senha', u.twoFactor ? '2 etapas ativa' : '2 etapas desligada', u.emailVerified ? 'E-mail confirmado' : 'E-mail NÃO confirmado', u.phone ? `WhatsApp ${formatPhone(u.phone)}` : 'Sem WhatsApp', u.reengage?.optedOut ? 'Não recebe lembretes' : (u.reengage?.stage ? `${REENGAGE_LABEL[u.reengage.stage]}${u.reengage.sentAt ? ` em ${dateTime(u.reengage.sentAt)}` : ''}` : '')]} />
           </div>
           {d.data.orgs.length > 1 && <p className="text-xs text-muted">Participa de {d.data.orgs.length} lojas: {d.data.orgs.map((o) => `${o.name} (${o.role})`).join(', ')}</p>}
 
@@ -211,6 +228,7 @@ function UserDetail({ id, onClose }: { id: string | null; onClose: () => void })
                 onClick={() => { if (confirm(`Bloquear o acesso de ${u.email}? A pessoa sai de todos os aparelhos na hora.`)) block.mutate(true); }}>Bloquear acesso</Button>
             </>)}
             <a href={`mailto:${u.email}`} className="inline-flex h-10 items-center gap-2 rounded-xl px-3 text-sm font-semibold text-primary hover:bg-surface-2"><Mail className="h-4 w-4" aria-hidden />Enviar e-mail</a>
+            {u.phone && <a href={whatsappLink(u.phone, waMessage(u))} target="_blank" rel="noopener noreferrer" className="inline-flex h-10 items-center gap-2 rounded-xl bg-ok/10 px-3 text-sm font-semibold text-ok ring-1 ring-inset ring-ok/25 hover:bg-ok/15"><MessageCircle className="h-4 w-4" aria-hidden />Chamar no WhatsApp</a>}
           </div>
         </div>
       )}

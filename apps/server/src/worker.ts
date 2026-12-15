@@ -5,6 +5,7 @@ import { raiseAlert } from './capi/outbox.js';
 import { onWake } from './capi/wake.js';
 import { cleanupEvents } from './maintenance/events.js';
 import { reconcileBilling } from './billing/routes.js';
+import { runReengage } from './maintenance/reengage.js';
 
 /**
  * Worker: entrega da CAPI (loop curto), câmbio (a cada 6h), retenção e manutenção (a cada hora).
@@ -59,6 +60,7 @@ export function startWorker(ctx: Ctx, opts: { intervalMs?: number; idleMaxMs?: n
   let lastFx = 0;
   let lastMaint = 0;
   let lastBilling = 0;
+  let lastReengage = 0;
   let woken = false;
   let wakeUp: (() => void) | null = null;
   const sleep = (ms: number) => new Promise<void>((resolve) => {
@@ -95,6 +97,12 @@ export function startWorker(ctx: Ctx, opts: { intervalMs?: number; idleMaxMs?: n
           lastBilling = now;
           reconcileBilling(ctx).then((n) => { if (n) ctx.log.info({ n }, 'assinaturas liberadas pela consulta à Woovi'); })
             .catch((e) => ctx.log.warn({ err: String(e) }, 'conferência de PIX falhou'));
+        }
+        // lembretes para quem parou de entrar (7 e 21 dias)
+        if (now - lastReengage > 1800_000) {
+          lastReengage = now;
+          runReengage(ctx).then((n) => { if (n) ctx.log.info({ n }, 'lembretes de volta enviados'); })
+            .catch((e) => ctx.log.warn({ err: String(e) }, 'lembretes de volta falharam'));
         }
         if (now - lastMaint > 3600_000) {
           lastMaint = now;

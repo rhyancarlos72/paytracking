@@ -236,7 +236,9 @@ export function LoginPage() {
     if (m) history.replaceState(null, '', window.location.pathname + window.location.search);
     return m ? decodeURIComponent(m[1]!) : null;
   });
-  const f = useForm({ resolver: zodResolver(z.object({ email: z.string().email('E-mail inválido'), password: z.string().min(1, 'Informe a senha') })) });
+  // ?email=… (link do e-mail de lembrete): e-mail já preenchido, foco na senha
+  const presetEmail = (() => { const e = sp.get('email') ?? ''; return /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(e) ? e.slice(0, 190) : undefined; })();
+  const f = useForm({ resolver: zodResolver(z.object({ email: z.string().email('E-mail inválido'), password: z.string().min(1, 'Informe a senha') })), defaultValues: presetEmail ? { email: presetEmail, password: '' } : undefined });
   useEffect(() => { if (me) void after(); }, [me]); // eslint-disable-line react-hooks/exhaustive-deps
   if (challenge) return <TwoFactorStep challenge={challenge} onDone={after} onRestart={() => setChallenge(null)} />;
   return (
@@ -251,14 +253,14 @@ export function LoginPage() {
       })}>
         {error && <Callout tone="err" title={error} />}
         <Field label="E-mail" htmlFor="email" error={f.formState.errors.email?.message as string}>
-          <Input id="email" type="email" autoComplete="email" autoFocus placeholder="voce@empresa.com" {...f.register('email')} />
+          <Input id="email" type="email" autoComplete="email" autoFocus={!presetEmail} placeholder="voce@empresa.com" {...f.register('email')} />
         </Field>
         <div>
           <div className="flex items-baseline justify-between">
             <label className="label" htmlFor="password">Senha</label>
             <Link to="/esqueci-senha" className="text-sm font-medium text-primary hover:underline">Esqueci a senha</Link>
           </div>
-          <PasswordInput id="password" autoComplete="current-password" {...f.register('password')} />
+          <PasswordInput id="password" autoComplete="current-password" autoFocus={!!presetEmail} {...f.register('password')} />
           {f.formState.errors.password && <p className="mt-1.5 text-xs font-medium text-err" role="alert">{String(f.formState.errors.password.message)}</p>}
         </div>
         <Button type="submit" variant="primary" size="lg" className="w-full" loading={f.formState.isSubmitting}>Entrar</Button>
@@ -277,6 +279,7 @@ export function SignupPage() {
     name: z.string().trim().min(2, 'Informe seu nome').max(120),
     orgName: z.string().trim().max(120).optional(),
     email: z.string().email('E-mail inválido'),
+    phone: z.string().trim().max(40).optional().refine((v) => !v || v.replace(/\D+/g, '').length >= 10, 'Informe DDD + número'),
     password,
     confirm: z.string(),
   }).refine((v) => v.password === v.confirm, { path: ['confirm'], message: 'As senhas não coincidem' });
@@ -302,6 +305,9 @@ export function SignupPage() {
         {error && <Callout tone="err" title={error} />}
         <Field label="Seu nome" htmlFor="name" error={err.name?.message}><Input id="name" autoComplete="name" placeholder="Como devemos te chamar" {...f.register('name')} /></Field>
         <Field label="E-mail" htmlFor="email" error={err.email?.message}><Input id="email" type="email" autoComplete="email" placeholder="voce@empresa.com" {...f.register('email')} /></Field>
+        <Field label="WhatsApp (opcional)" htmlFor="phone" error={err.phone?.message} hint="Para o suporte falar com você se precisar.">
+          <Input id="phone" type="tel" inputMode="tel" autoComplete="tel" placeholder="(11) 99999-8888" {...f.register('phone')} />
+        </Field>
         {withOrg ? (
           <Field label="Empresa" htmlFor="org" hint="Nome da organização no painel."><Input id="org" autoComplete="organization" autoFocus {...f.register('orgName')} /></Field>
         ) : (

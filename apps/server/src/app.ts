@@ -29,6 +29,7 @@ import { legalRoutes } from './legal/pages.js';
 import { agentRoutes, renderSpa } from './discovery/agent.js';
 import { platformTrackingRoutes } from './platform/tracking.js';
 import { supportRoutes } from './support/routes.js';
+import { reengageRoutes } from './maintenance/reengage.js';
 import { AppError } from './lib/errors.js';
 import { FLOOD_LIMITS, FloodGuard } from './lib/flood.js';
 import { SESSION_COOKIE } from './lib/http.js';
@@ -241,6 +242,7 @@ export async function buildApp(ctx: Ctx): Promise<FastifyInstance> {
   agentRoutes(app, ctx);
   platformTrackingRoutes(app, ctx);
   supportRoutes(app, ctx);
+  reengageRoutes(app, ctx);
 
   // Scripts do navegador (pixel.js e loaders), com cache curto e CORS aberto.
   // padrões relativos a apps/server/{src,dist}: funcionam sem configurar nada fora do Docker

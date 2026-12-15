@@ -27,7 +27,8 @@ const PUBLIC_IP = (col: string) => `${col} IS NOT NULL AND NOT (${col} << '10.0.
 const BASE = `
   SELECT u.id, u.email, u.name, u.created_at, u.email_verified_at IS NOT NULL AS email_verified,
          u.google_sub IS NOT NULL AS google, u.totp_enabled_at IS NOT NULL AS two_factor, u.blocked_at, u.blocked_reason,
-         (SELECT max(s.last_seen_at) FROM sessions s WHERE s.user_id = u.id) AS last_seen_at,
+         GREATEST(u.last_active_at, (SELECT max(s.last_seen_at) FROM sessions s WHERE s.user_id = u.id)) AS last_seen_at,
+         u.phone, u.reengage_stage, u.reengage_sent_at, u.marketing_opt_out_at,
          o.id AS org_id, o.name AS org_name, o.plan_status, o.plan_expires_at, m.role,
          (SELECT count(*) FROM memberships mm WHERE mm.user_id = u.id)::int AS orgs,
          (SELECT count(*) FROM billing_charges b WHERE b.org_id = o.id AND b.status = 'paid')::int AS paid_count,
@@ -57,6 +58,7 @@ const FILTERS: Record<string, string> = {
   paid: 'paid_count > 0',
   no_pixel: 'pixels = 0',
   trial: `plan_status = 'trial'`,
+  inactive: `last_seen_at < now() - interval '7 days' AND blocked_at IS NULL`,
 };
 
 type Row = Record<string, any>;
@@ -77,6 +79,8 @@ const present = (r: Row) => ({
   billing: { paidCount: r.paid_count, paidTotalMinor: r.paid_total_minor, lastPaidAt: r.last_paid_at },
   usage: { pixels: r.pixels, pixelsActive: r.pixels_active, providers: r.providers, metaConnected: r.meta_connected, sales30d: r.sales_30d, events3d: r.events_3d },
   flags: flags(r),
+  phone: r.phone ?? null,
+  reengage: { stage: r.reengage_stage ?? 0, sentAt: r.reengage_sent_at ?? null, optedOut: !!r.marketing_opt_out_at },
 });
 
 export function adminUserRoutes(app: FastifyInstance, ctx: Ctx) {
@@ -84,16 +88,17 @@ export function adminUserRoutes(app: FastifyInstance, ctx: Ctx) {
     requirePlatformAdmin(req);
     const q = parse(z.object({
       q: z.string().trim().max(120).optional(),
-      filter: z.enum(['all', 'risk', 'blocked', 'unpaid', 'paid', 'no_pixel', 'trial']).default('all'),
+      filter: z.enum(['all', 'risk', 'blocked', 'unpaid', 'paid', 'no_pixel', 'trial', 'inactive']).default('all'),
       page: z.coerce.number().int().min(1).max(1000).default(1),
     }), req.query);
     const term = q.q ? `%${q.q.replace(/[%_\\]/g, (c) => `\\${c}`)}%` : null;
     const where = `(${FILTERS[q.filter]}) AND ($1::text IS NULL OR email ILIKE $1 OR name ILIKE $1 OR org_name ILIKE $1)`;
     const [rows, counts] = await Promise.all([
-      ctx.db.query(`WITH b AS (${BASE}) SELECT * FROM b WHERE ${where} ORDER BY ${q.filter === 'risk' ? 'failed_24h DESC, shared_ip_accounts DESC,' : ''} created_at DESC LIMIT 50 OFFSET $2`, [term, (q.page - 1) * 50]),
+      ctx.db.query(`WITH b AS (${BASE}) SELECT * FROM b WHERE ${where} ORDER BY ${q.filter === 'risk' ? 'failed_24h DESC, shared_ip_accounts DESC,' : ''} ${q.filter === 'inactive' ? 'last_seen_at DESC NULLS LAST,' : ''} created_at DESC LIMIT 50 OFFSET $2`, [term, (q.page - 1) * 50]),
       ctx.db.query(`WITH b AS (${BASE}) SELECT count(*)::int AS total, count(*) FILTER (WHERE ${RISK_SQL})::int AS risk,
               count(*) FILTER (WHERE blocked_at IS NOT NULL)::int AS blocked, count(*) FILTER (WHERE paid_count > 0)::int AS paid,
-              count(*) FILTER (WHERE pixels = 0)::int AS no_pixel FROM b WHERE ($1::text IS NULL OR email ILIKE $1 OR name ILIKE $1 OR org_name ILIKE $1)`, [term]),
+              count(*) FILTER (WHERE pixels = 0)::int AS no_pixel,
+              count(*) FILTER (WHERE last_seen_at < now() - interval '7 days' AND blocked_at IS NULL)::int AS inactive FROM b WHERE ($1::text IS NULL OR email ILIKE $1 OR name ILIKE $1 OR org_name ILIKE $1)`, [term]),
     ]);
     return jsonSafe({ users: rows.rows.map(present), counts: counts.rows[0], page: q.page, pageSize: 50 });
   });
