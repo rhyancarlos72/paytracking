@@ -38075,11 +38075,16 @@ var nodemailer = {
 var nodemailer_default = nodemailer;
 
 // src/lib/mailer.ts
+var logoUrl = null;
+function setMailLogo(url2) {
+  logoUrl = url2;
+}
 var esc2 = (s) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 function renderHtml(mail) {
   const title = mail.subject.replace(/\s+—\s+PayTracking$/, "");
   const alert = /^Alerta de segurança/i.test(title);
   const accent = alert ? "#e5484d" : "#6d4aff";
+  const marketing = mail.kind === "marketing";
   const lines = mail.text.split("\n");
   const preheader = esc2((lines.find((l) => l.trim() && !/https?:\/\//.test(l)) ?? "").slice(0, 140));
   const facts = [];
@@ -38089,6 +38094,7 @@ function renderHtml(mail) {
     return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:4px 0 20px;background:#f6f5fb;border-radius:12px">${rows}</table>`;
   };
   let body = "";
+  let btn = 0;
   for (const l of lines) {
     const link = /^(.*?)(https?:\/\/\S+)\s*$/.exec(l);
     const fact = /^([A-Za-zÀ-ú ]{2,20}):\s+(.+)$/.exec(l.trim());
@@ -38100,7 +38106,12 @@ function renderHtml(mail) {
     if (link) {
       const label = link[1].replace(/[:\s]+$/, "").trim();
       const url2 = esc2(link[2]);
-      body += `${label ? `<p style="margin:0 0 16px">${esc2(label)}:</p>` : ""}<table role="presentation" cellpadding="0" cellspacing="0" style="margin:8px 0 24px"><tr><td style="border-radius:12px;background:${accent}"><a href="${url2}" style="display:inline-block;padding:14px 28px;font-size:15px;font-weight:700;color:#ffffff;text-decoration:none;border-radius:12px">Abrir no PayTracking &rarr;</a></td></tr></table><p style="margin:0 0 20px;font-size:12px;line-height:1.5;color:#8a8fa3;word-break:break-all">Se o bot\xE3o n\xE3o funcionar, copie e cole no navegador:<br><a href="${url2}" style="color:${accent}">${url2}</a></p>`;
+      const custom2 = mail.buttons?.[btn++];
+      if (custom2 && btn > 1) {
+        body += `<p style="margin:0 0 16px;font-size:14px">${label ? `${esc2(label)}: ` : ""}<a href="${url2}" style="color:${accent};font-weight:600">${esc2(custom2)}</a></p>`;
+        continue;
+      }
+      body += `${label && !custom2 ? `<p style="margin:0 0 16px">${esc2(label)}:</p>` : ""}<table role="presentation" cellpadding="0" cellspacing="0" style="margin:8px 0 24px"><tr><td style="border-radius:12px;background:${accent}"><a href="${url2}" style="display:inline-block;padding:14px 28px;font-size:15px;font-weight:700;color:#ffffff;text-decoration:none;border-radius:12px">${esc2(custom2 ?? "Abrir no PayTracking")} &rarr;</a></td></tr></table><p style="margin:0 0 20px;font-size:12px;line-height:1.5;color:#8a8fa3;word-break:break-all">Se o bot\xE3o n\xE3o funcionar, copie e cole no navegador:<br><a href="${url2}" style="color:${accent}">${url2}</a></p>`;
     } else if (l.trim()) {
       body += `<p style="margin:0 0 14px">${esc2(l)}</p>`;
     }
@@ -38112,7 +38123,7 @@ function renderHtml(mail) {
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f1f0f7"><tr><td align="center" style="padding:36px 16px">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:560px">
 <tr><td style="padding:0 4px 18px"><table role="presentation" cellpadding="0" cellspacing="0"><tr>
-<td style="width:34px;height:34px;border-radius:10px;background:#6d4aff;color:#ffffff;font-weight:800;font-size:17px;text-align:center;vertical-align:middle">P</td>
+${logoUrl ? `<td style="width:36px;height:36px;vertical-align:middle"><img src="${esc2(logoUrl)}" width="36" height="36" alt="" style="display:block;width:36px;height:36px;border:0;border-radius:10px"></td>` : `<td style="width:34px;height:34px;border-radius:10px;background:#6d4aff;color:#ffffff;font-weight:800;font-size:17px;text-align:center;vertical-align:middle">P</td>`}
 <td style="padding-left:10px;font-size:17px;font-weight:700;color:#0b0d1a">PayTracking</td></tr></table></td></tr>
 <tr><td style="background:#ffffff;border-radius:20px;overflow:hidden;box-shadow:0 1px 3px rgba(16,12,40,.06)">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td style="height:6px;background:${alert ? "#e5484d" : "linear-gradient(90deg,#8b70ff,#5b3df5 50%,#22d3ee)"};background-color:${accent}"></td></tr>
@@ -38120,12 +38131,17 @@ function renderHtml(mail) {
 <h1 style="margin:0 0 20px;font-size:24px;line-height:1.25;font-weight:700;letter-spacing:-.01em;color:#0b0d1a">${alert ? "&#128737;&#65039; " : ""}${esc2(title)}</h1>
 <div style="font-size:15px;line-height:1.6;color:#2b2f40">${body}</div>
 </td></tr>
-<tr><td style="padding:0 36px 32px"><p style="margin:0;padding-top:20px;border-top:1px solid #eceaf3;font-size:12px;line-height:1.55;color:#8a8fa3">Este \xE9 um e-mail autom\xE1tico de seguran\xE7a da sua conta. A equipe PayTracking nunca pede sua senha ou c\xF3digos por e-mail, WhatsApp ou telefone.</p></td></tr>
+<tr><td style="padding:0 36px 32px"><p style="margin:0;padding-top:20px;border-top:1px solid #eceaf3;font-size:12px;line-height:1.55;color:#8a8fa3">${marketing ? "Um lembrete da equipe PayTracking. Nunca pedimos sua senha ou c\xF3digos por e-mail, WhatsApp ou telefone." : "Este \xE9 um e-mail autom\xE1tico de seguran\xE7a da sua conta. A equipe PayTracking nunca pede sua senha ou c\xF3digos por e-mail, WhatsApp ou telefone."}</p></td></tr>
 </table></td></tr>
-<tr><td align="center" style="padding:20px 8px 0;font-size:12px;line-height:1.5;color:#8a8fa3">Voc\xEA recebeu este e-mail porque tem uma conta no PayTracking.<br>&copy; PayTracking &middot; rastreamento de vendas e convers\xF5es</td></tr>
+<tr><td align="center" style="padding:20px 8px 0;font-size:12px;line-height:1.5;color:#8a8fa3">Voc\xEA recebeu este e-mail porque tem uma conta no PayTracking.${marketing && mail.unsubscribeUrl ? `<br><a href="${esc2(mail.unsubscribeUrl)}" style="color:#8a8fa3;text-decoration:underline">N\xE3o quero mais receber estes lembretes</a>` : ""}<br>&copy; PayTracking &middot; rastreamento de vendas e convers\xF5es</td></tr>
 </table></td></tr></table></body></html>`;
 }
+function mailHeaders(mail) {
+  if (mail.kind !== "marketing" || !mail.unsubscribeUrl) return void 0;
+  return { "List-Unsubscribe": `<${mail.unsubscribeUrl}>`, "List-Unsubscribe-Post": "List-Unsubscribe=One-Click" };
+}
 function createMailer(config3, log) {
+  setMailLogo(/^https:\/\//.test(config3.APP_URL) ? `${config3.APP_URL.replace(/\/$/, "")}/icons/icon-192.png` : null);
   if (config3.SMTP_HOST) {
     const port = config3.SMTP_PORT;
     const transport = nodemailer_default.createTransport({
@@ -38143,7 +38159,7 @@ function createMailer(config3, log) {
     return {
       kind: "smtp",
       async send(mail) {
-        await transport.sendMail({ from: config3.MAIL_FROM, to: mail.to, subject: mail.subject, text: mail.text, html: renderHtml(mail) });
+        await transport.sendMail({ from: config3.MAIL_FROM, to: mail.to, subject: mail.subject, text: mail.text, html: renderHtml(mail), headers: mailHeaders(mail) });
       }
     };
   }
@@ -38154,7 +38170,7 @@ function createMailer(config3, log) {
         const r = await fetch("https://api.resend.com/emails", {
           method: "POST",
           headers: { Authorization: `Bearer ${config3.RESEND_API_KEY}`, "Content-Type": "application/json" },
-          body: JSON.stringify({ from: config3.MAIL_FROM, to: [mail.to], subject: mail.subject, text: mail.text, html: renderHtml(mail) }),
+          body: JSON.stringify({ from: config3.MAIL_FROM, to: [mail.to], subject: mail.subject, text: mail.text, html: renderHtml(mail), headers: mailHeaders(mail) }),
           signal: AbortSignal.timeout(15e3)
         });
         if (!r.ok) throw new Error(`Falha ao enviar e-mail (HTTP ${r.status})`);

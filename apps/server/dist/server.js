@@ -57170,12 +57170,12 @@ var require_jwa = __commonJS({
       };
     }
     var bufferEqual;
-    var timingSafeEqual3 = "timingSafeEqual" in crypto8 ? function timingSafeEqual4(a, b) {
+    var timingSafeEqual4 = "timingSafeEqual" in crypto8 ? function timingSafeEqual5(a, b) {
       if (a.byteLength !== b.byteLength) {
         return false;
       }
       return crypto8.timingSafeEqual(a, b);
-    } : function timingSafeEqual4(a, b) {
+    } : function timingSafeEqual5(a, b) {
       if (!bufferEqual) {
         bufferEqual = require_buffer_equal_constant_time();
       }
@@ -57184,7 +57184,7 @@ var require_jwa = __commonJS({
     function createHmacVerifier(bits) {
       return function verify(thing, signature, secret) {
         var computedSig = createHmacSigner(bits)(thing, secret);
-        return timingSafeEqual3(Buffer2.from(signature), Buffer2.from(computedSig));
+        return timingSafeEqual4(Buffer2.from(signature), Buffer2.from(computedSig));
       };
     }
     function createKeySigner(bits) {
@@ -93012,11 +93012,16 @@ var nodemailer = {
 var nodemailer_default = nodemailer;
 
 // src/lib/mailer.ts
+var logoUrl = null;
+function setMailLogo(url2) {
+  logoUrl = url2;
+}
 var esc2 = (s) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 function renderHtml(mail) {
   const title = mail.subject.replace(/\s+—\s+PayTracking$/, "");
   const alert = /^Alerta de segurança/i.test(title);
   const accent = alert ? "#e5484d" : "#6d4aff";
+  const marketing = mail.kind === "marketing";
   const lines = mail.text.split("\n");
   const preheader = esc2((lines.find((l) => l.trim() && !/https?:\/\//.test(l)) ?? "").slice(0, 140));
   const facts = [];
@@ -93026,6 +93031,7 @@ function renderHtml(mail) {
     return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:4px 0 20px;background:#f6f5fb;border-radius:12px">${rows}</table>`;
   };
   let body = "";
+  let btn = 0;
   for (const l of lines) {
     const link = /^(.*?)(https?:\/\/\S+)\s*$/.exec(l);
     const fact = /^([A-Za-zÀ-ú ]{2,20}):\s+(.+)$/.exec(l.trim());
@@ -93037,7 +93043,12 @@ function renderHtml(mail) {
     if (link) {
       const label = link[1].replace(/[:\s]+$/, "").trim();
       const url2 = esc2(link[2]);
-      body += `${label ? `<p style="margin:0 0 16px">${esc2(label)}:</p>` : ""}<table role="presentation" cellpadding="0" cellspacing="0" style="margin:8px 0 24px"><tr><td style="border-radius:12px;background:${accent}"><a href="${url2}" style="display:inline-block;padding:14px 28px;font-size:15px;font-weight:700;color:#ffffff;text-decoration:none;border-radius:12px">Abrir no PayTracking &rarr;</a></td></tr></table><p style="margin:0 0 20px;font-size:12px;line-height:1.5;color:#8a8fa3;word-break:break-all">Se o bot\xE3o n\xE3o funcionar, copie e cole no navegador:<br><a href="${url2}" style="color:${accent}">${url2}</a></p>`;
+      const custom2 = mail.buttons?.[btn++];
+      if (custom2 && btn > 1) {
+        body += `<p style="margin:0 0 16px;font-size:14px">${label ? `${esc2(label)}: ` : ""}<a href="${url2}" style="color:${accent};font-weight:600">${esc2(custom2)}</a></p>`;
+        continue;
+      }
+      body += `${label && !custom2 ? `<p style="margin:0 0 16px">${esc2(label)}:</p>` : ""}<table role="presentation" cellpadding="0" cellspacing="0" style="margin:8px 0 24px"><tr><td style="border-radius:12px;background:${accent}"><a href="${url2}" style="display:inline-block;padding:14px 28px;font-size:15px;font-weight:700;color:#ffffff;text-decoration:none;border-radius:12px">${esc2(custom2 ?? "Abrir no PayTracking")} &rarr;</a></td></tr></table><p style="margin:0 0 20px;font-size:12px;line-height:1.5;color:#8a8fa3;word-break:break-all">Se o bot\xE3o n\xE3o funcionar, copie e cole no navegador:<br><a href="${url2}" style="color:${accent}">${url2}</a></p>`;
     } else if (l.trim()) {
       body += `<p style="margin:0 0 14px">${esc2(l)}</p>`;
     }
@@ -93049,7 +93060,7 @@ function renderHtml(mail) {
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f1f0f7"><tr><td align="center" style="padding:36px 16px">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:560px">
 <tr><td style="padding:0 4px 18px"><table role="presentation" cellpadding="0" cellspacing="0"><tr>
-<td style="width:34px;height:34px;border-radius:10px;background:#6d4aff;color:#ffffff;font-weight:800;font-size:17px;text-align:center;vertical-align:middle">P</td>
+${logoUrl ? `<td style="width:36px;height:36px;vertical-align:middle"><img src="${esc2(logoUrl)}" width="36" height="36" alt="" style="display:block;width:36px;height:36px;border:0;border-radius:10px"></td>` : `<td style="width:34px;height:34px;border-radius:10px;background:#6d4aff;color:#ffffff;font-weight:800;font-size:17px;text-align:center;vertical-align:middle">P</td>`}
 <td style="padding-left:10px;font-size:17px;font-weight:700;color:#0b0d1a">PayTracking</td></tr></table></td></tr>
 <tr><td style="background:#ffffff;border-radius:20px;overflow:hidden;box-shadow:0 1px 3px rgba(16,12,40,.06)">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td style="height:6px;background:${alert ? "#e5484d" : "linear-gradient(90deg,#8b70ff,#5b3df5 50%,#22d3ee)"};background-color:${accent}"></td></tr>
@@ -93057,12 +93068,17 @@ function renderHtml(mail) {
 <h1 style="margin:0 0 20px;font-size:24px;line-height:1.25;font-weight:700;letter-spacing:-.01em;color:#0b0d1a">${alert ? "&#128737;&#65039; " : ""}${esc2(title)}</h1>
 <div style="font-size:15px;line-height:1.6;color:#2b2f40">${body}</div>
 </td></tr>
-<tr><td style="padding:0 36px 32px"><p style="margin:0;padding-top:20px;border-top:1px solid #eceaf3;font-size:12px;line-height:1.55;color:#8a8fa3">Este \xE9 um e-mail autom\xE1tico de seguran\xE7a da sua conta. A equipe PayTracking nunca pede sua senha ou c\xF3digos por e-mail, WhatsApp ou telefone.</p></td></tr>
+<tr><td style="padding:0 36px 32px"><p style="margin:0;padding-top:20px;border-top:1px solid #eceaf3;font-size:12px;line-height:1.55;color:#8a8fa3">${marketing ? "Um lembrete da equipe PayTracking. Nunca pedimos sua senha ou c\xF3digos por e-mail, WhatsApp ou telefone." : "Este \xE9 um e-mail autom\xE1tico de seguran\xE7a da sua conta. A equipe PayTracking nunca pede sua senha ou c\xF3digos por e-mail, WhatsApp ou telefone."}</p></td></tr>
 </table></td></tr>
-<tr><td align="center" style="padding:20px 8px 0;font-size:12px;line-height:1.5;color:#8a8fa3">Voc\xEA recebeu este e-mail porque tem uma conta no PayTracking.<br>&copy; PayTracking &middot; rastreamento de vendas e convers\xF5es</td></tr>
+<tr><td align="center" style="padding:20px 8px 0;font-size:12px;line-height:1.5;color:#8a8fa3">Voc\xEA recebeu este e-mail porque tem uma conta no PayTracking.${marketing && mail.unsubscribeUrl ? `<br><a href="${esc2(mail.unsubscribeUrl)}" style="color:#8a8fa3;text-decoration:underline">N\xE3o quero mais receber estes lembretes</a>` : ""}<br>&copy; PayTracking &middot; rastreamento de vendas e convers\xF5es</td></tr>
 </table></td></tr></table></body></html>`;
 }
+function mailHeaders(mail) {
+  if (mail.kind !== "marketing" || !mail.unsubscribeUrl) return void 0;
+  return { "List-Unsubscribe": `<${mail.unsubscribeUrl}>`, "List-Unsubscribe-Post": "List-Unsubscribe=One-Click" };
+}
 function createMailer(config2, log2) {
+  setMailLogo(/^https:\/\//.test(config2.APP_URL) ? `${config2.APP_URL.replace(/\/$/, "")}/icons/icon-192.png` : null);
   if (config2.SMTP_HOST) {
     const port = config2.SMTP_PORT;
     const transport = nodemailer_default.createTransport({
@@ -93080,7 +93096,7 @@ function createMailer(config2, log2) {
     return {
       kind: "smtp",
       async send(mail) {
-        await transport.sendMail({ from: config2.MAIL_FROM, to: mail.to, subject: mail.subject, text: mail.text, html: renderHtml(mail) });
+        await transport.sendMail({ from: config2.MAIL_FROM, to: mail.to, subject: mail.subject, text: mail.text, html: renderHtml(mail), headers: mailHeaders(mail) });
       }
     };
   }
@@ -93091,7 +93107,7 @@ function createMailer(config2, log2) {
         const r = await fetch("https://api.resend.com/emails", {
           method: "POST",
           headers: { Authorization: `Bearer ${config2.RESEND_API_KEY}`, "Content-Type": "application/json" },
-          body: JSON.stringify({ from: config2.MAIL_FROM, to: [mail.to], subject: mail.subject, text: mail.text, html: renderHtml(mail) }),
+          body: JSON.stringify({ from: config2.MAIL_FROM, to: [mail.to], subject: mail.subject, text: mail.text, html: renderHtml(mail), headers: mailHeaders(mail) }),
           signal: AbortSignal.timeout(15e3)
         });
         if (!r.ok) throw new Error(`Falha ao enviar e-mail (HTTP ${r.status})`);
@@ -93201,10 +93217,18 @@ function planState(org, now) {
   const daysLeft = exp ? Math.max(0, Math.ceil((exp.getTime() - now.getTime()) / 864e5)) : 0;
   return { status: expired ? "expired" : org.plan_status, daysLeft, blocked: expired };
 }
+function normalizePhone(v) {
+  const d = String(v ?? "").replace(/\D+/g, "").replace(/^00/, "");
+  if (!d) return null;
+  const full = d.length === 10 || d.length === 11 ? `55${d}` : d;
+  if (full.length < 12 || full.length > 15) throw badRequest("WhatsApp inv\xE1lido. Use DDD + n\xFAmero, ex.: (11) 99999-8888.");
+  return full;
+}
 async function createUserWithOrg(ctx, input2) {
   if (input2.password === void 0 && !input2.googleSub) throw badRequest("Informe uma senha.");
   if (input2.password !== void 0) validatePassword(input2.password);
   const email4 = input2.email.trim().toLowerCase();
+  const phone = normalizePhone(input2.phone);
   const hash2 = await hashPassword(input2.password ?? randomToken(32));
   const trialEnd = new Date(ctx.now().getTime() + ctx.config.PLAN_TRIAL_DAYS * 864e5);
   return tx(ctx.db, async (c) => {
@@ -93212,9 +93236,9 @@ async function createUserWithOrg(ctx, input2) {
     if (exists.rowCount) throw conflict("J\xE1 existe uma conta com este e-mail. Fa\xE7a login.");
     const isAdmin = isPlatformAdminEmail(ctx, email4, !!input2.googleSub);
     const u = await c.query(
-      `INSERT INTO users(email, password_hash, name, is_platform_admin, google_sub, email_verified_at)
-       VALUES ($1, $2, $3, $4, $5, CASE WHEN $5::text IS NULL THEN NULL ELSE now() END) RETURNING id`,
-      [email4, hash2, input2.name?.trim() || null, isAdmin, input2.googleSub ?? null]
+      `INSERT INTO users(email, password_hash, name, is_platform_admin, google_sub, email_verified_at, phone, last_active_at)
+       VALUES ($1, $2, $3, $4, $5, CASE WHEN $5::text IS NULL THEN NULL ELSE now() END, $6, now()) RETURNING id`,
+      [email4, hash2, input2.name?.trim() || null, isAdmin, input2.googleSub ?? null, phone]
     );
     const userId = u.rows[0].id;
     const o = await c.query(
@@ -93250,6 +93274,7 @@ async function createSession(ctx, userId, meta3) {
     "INSERT INTO sessions(id, user_id, active_org_id, ip, user_agent, expires_at) VALUES ($1, $2, $3, $4, $5, $6)",
     [sha256Hex(token), userId, meta3.orgId ?? null, meta3.ip ?? null, meta3.ua?.slice(0, 300) ?? null, expires]
   );
+  await ctx.db.query("UPDATE users SET last_active_at = now() WHERE id = $1", [userId]);
   return { token, expires };
 }
 async function revokeSessions(ctx, userId, exceptSessionId) {
@@ -93277,7 +93302,8 @@ async function resolveSession(ctx, token) {
   const id = sha256Hex(token);
   const r = await ctx.db.query(
     `SELECT s.id AS session_id, s.active_org_id, s.expires_at, s.last_seen_at,
-            u.id AS user_id, u.email, u.name, u.is_platform_admin, u.email_verified_at, u.hide_email, u.hide_names, u.totp_enabled_at
+            u.id AS user_id, u.email, u.name, u.is_platform_admin, u.email_verified_at, u.hide_email, u.hide_names, u.totp_enabled_at,
+            u.phone, u.marketing_opt_out_at
        FROM sessions s JOIN users u ON u.id = s.user_id
       WHERE s.id = $1 AND s.revoked_at IS NULL AND s.expires_at > now() AND u.blocked_at IS NULL`,
     [id]
@@ -93299,6 +93325,7 @@ async function resolveSession(ctx, token) {
       "UPDATE sessions SET last_seen_at = now(), expires_at = now() + make_interval(days => $2) WHERE id = $1",
       [id, ctx.config.SESSION_TTL_DAYS]
     );
+    await ctx.db.query("UPDATE users SET last_active_at = now() WHERE id = $1", [s.user_id]);
   }
   return {
     sessionId: s.session_id,
@@ -93310,7 +93337,9 @@ async function resolveSession(ctx, token) {
       emailVerified: !!s.email_verified_at,
       hideEmail: s.hide_email,
       hideNames: s.hide_names,
-      twoFactorEnabled: !!s.totp_enabled_at
+      twoFactorEnabled: !!s.totp_enabled_at,
+      phone: s.phone ?? null,
+      reminders: !s.marketing_opt_out_at
     },
     role: org.role,
     org: {
@@ -94767,6 +94796,7 @@ O link expira em 3 dias. Com o e-mail confirmado, voc\xEA consegue recuperar o a
       password: external_exports.string(),
       name: external_exports.string().trim().max(120).optional(),
       orgName: external_exports.string().trim().max(120).optional(),
+      phone: external_exports.string().trim().max(40).optional(),
       utms: external_exports.record(external_exports.string(), external_exports.unknown()).optional()
     }), req.body);
     const { userId, orgId } = await createUserWithOrg(ctx, body);
@@ -94904,10 +94934,20 @@ O link vale por 1 hora e funciona uma \xFAnica vez. Se n\xE3o foi voc\xEA, ignor
   });
   app.patch("/v1/auth/preferences", async (req) => {
     const a = auth(req);
-    const body = parse5(external_exports.object({ hideEmail: external_exports.boolean().optional(), hideNames: external_exports.boolean().optional(), name: external_exports.string().trim().max(120).optional() }), req.body);
+    const body = parse5(external_exports.object({
+      hideEmail: external_exports.boolean().optional(),
+      hideNames: external_exports.boolean().optional(),
+      name: external_exports.string().trim().max(120).optional(),
+      phone: external_exports.string().trim().max(40).optional(),
+      reminders: external_exports.boolean().optional()
+    }), req.body);
+    const phone = body.phone === void 0 ? void 0 : normalizePhone(body.phone);
     await ctx.db.query(
-      "UPDATE users SET hide_email = COALESCE($2, hide_email), name = COALESCE($3, name), hide_names = COALESCE($4, hide_names), updated_at = now() WHERE id = $1",
-      [a.user.id, body.hideEmail ?? null, body.name ?? null, body.hideNames ?? null]
+      `UPDATE users SET hide_email = COALESCE($2, hide_email), name = COALESCE($3, name), hide_names = COALESCE($4, hide_names),
+              phone = CASE WHEN $5::boolean THEN $6 ELSE phone END,
+              marketing_opt_out_at = CASE WHEN $7::boolean IS NULL THEN marketing_opt_out_at WHEN $7 THEN NULL ELSE COALESCE(marketing_opt_out_at, now()) END,
+              updated_at = now() WHERE id = $1`,
+      [a.user.id, body.hideEmail ?? null, body.name ?? null, body.hideNames ?? null, phone !== void 0, phone ?? null, body.reminders ?? null]
     );
     return { ok: true };
   });
@@ -97228,9 +97268,9 @@ var MetaClient = class {
     const data = [...first.data ?? []];
     let next = first.paging?.next;
     for (let i = 0; next && i < maxPages; i++) {
-      const page = await this.request("GET", next);
-      data.push(...page.data ?? []);
-      next = page.paging?.next;
+      const page2 = await this.request("GET", next);
+      data.push(...page2.data ?? []);
+      next = page2.paging?.next;
     }
     return data;
   }
@@ -97473,26 +97513,26 @@ async function runReviewCalls(ctx, token) {
       calls.push({ permission: "ads_management", ok: false, call: `${accountId}/campaigns`, detail: msg(e) });
     }
   }
-  let page = null;
+  let page2 = null;
   if (!has("pages_show_list")) missing("pages_show_list", "GET /me/accounts");
   else {
     try {
       const pages = await me.getAll("/me/accounts", { fields: "id,name,access_token", limit: "50" }, 1);
-      page = pages[0] ?? null;
+      page2 = pages[0] ?? null;
       calls.push({ permission: "pages_show_list", ok: true, call: "GET /me/accounts", detail: `${pages.length} P\xE1gina(s) encontrada(s)` });
     } catch (e) {
       calls.push({ permission: "pages_show_list", ok: false, call: "GET /me/accounts", detail: msg(e) });
     }
   }
   if (!has("pages_read_engagement")) missing("pages_read_engagement", "GET /{p\xE1gina}?fields=name,followers_count");
-  else if (!page) calls.push({ permission: "pages_read_engagement", ok: false, call: "GET /{p\xE1gina}", detail: "Nenhuma P\xE1gina do Facebook no perfil conectado (\xE9 preciso administrar ao menos uma P\xE1gina)." });
+  else if (!page2) calls.push({ permission: "pages_read_engagement", ok: false, call: "GET /{p\xE1gina}", detail: "Nenhuma P\xE1gina do Facebook no perfil conectado (\xE9 preciso administrar ao menos uma P\xE1gina)." });
   else {
     try {
-      const pc = new MetaClient(ctx, page.access_token || token);
-      const info = await pc.get(`/${page.id}`, { fields: "name,followers_count,fan_count" });
-      calls.push({ permission: "pages_read_engagement", ok: true, call: `GET /${page.id}?fields=name,followers_count`, detail: `P\xE1gina "${String(info.name ?? page.name).slice(0, 60)}" lida` });
+      const pc = new MetaClient(ctx, page2.access_token || token);
+      const info = await pc.get(`/${page2.id}`, { fields: "name,followers_count,fan_count" });
+      calls.push({ permission: "pages_read_engagement", ok: true, call: `GET /${page2.id}?fields=name,followers_count`, detail: `P\xE1gina "${String(info.name ?? page2.name).slice(0, 60)}" lida` });
     } catch (e) {
-      calls.push({ permission: "pages_read_engagement", ok: false, call: `GET /${page.id}`, detail: msg(e) });
+      calls.push({ permission: "pages_read_engagement", ok: false, call: `GET /${page2.id}`, detail: msg(e) });
     }
   }
   return { at: (/* @__PURE__ */ new Date()).toISOString(), granted, calls };
@@ -98890,7 +98930,8 @@ var PUBLIC_IP = (col) => `${col} IS NOT NULL AND NOT (${col} << '10.0.0.0/8' OR 
 var BASE = `
   SELECT u.id, u.email, u.name, u.created_at, u.email_verified_at IS NOT NULL AS email_verified,
          u.google_sub IS NOT NULL AS google, u.totp_enabled_at IS NOT NULL AS two_factor, u.blocked_at, u.blocked_reason,
-         (SELECT max(s.last_seen_at) FROM sessions s WHERE s.user_id = u.id) AS last_seen_at,
+         GREATEST(u.last_active_at, (SELECT max(s.last_seen_at) FROM sessions s WHERE s.user_id = u.id)) AS last_seen_at,
+         u.phone, u.reengage_stage, u.reengage_sent_at, u.marketing_opt_out_at,
          o.id AS org_id, o.name AS org_name, o.plan_status, o.plan_expires_at, m.role,
          (SELECT count(*) FROM memberships mm WHERE mm.user_id = u.id)::int AS orgs,
          (SELECT count(*) FROM billing_charges b WHERE b.org_id = o.id AND b.status = 'paid')::int AS paid_count,
@@ -98918,7 +98959,8 @@ var FILTERS = {
   unpaid: `paid_count = 0 AND COALESCE(plan_status, '') <> 'exempt'`,
   paid: "paid_count > 0",
   no_pixel: "pixels = 0",
-  trial: `plan_status = 'trial'`
+  trial: `plan_status = 'trial'`,
+  inactive: `last_seen_at < now() - interval '7 days' AND blocked_at IS NULL`
 };
 function flags(r) {
   const f = [];
@@ -98941,23 +98983,26 @@ var present = (r) => ({
   org: r.org_id ? { id: r.org_id, name: r.org_name, role: r.role, planStatus: r.plan_status, planExpiresAt: r.plan_expires_at, count: r.orgs } : null,
   billing: { paidCount: r.paid_count, paidTotalMinor: r.paid_total_minor, lastPaidAt: r.last_paid_at },
   usage: { pixels: r.pixels, pixelsActive: r.pixels_active, providers: r.providers, metaConnected: r.meta_connected, sales30d: r.sales_30d, events3d: r.events_3d },
-  flags: flags(r)
+  flags: flags(r),
+  phone: r.phone ?? null,
+  reengage: { stage: r.reengage_stage ?? 0, sentAt: r.reengage_sent_at ?? null, optedOut: !!r.marketing_opt_out_at }
 });
 function adminUserRoutes(app, ctx) {
   app.get("/v1/admin/users", async (req) => {
     requirePlatformAdmin(req);
     const q = parse5(external_exports.object({
       q: external_exports.string().trim().max(120).optional(),
-      filter: external_exports.enum(["all", "risk", "blocked", "unpaid", "paid", "no_pixel", "trial"]).default("all"),
+      filter: external_exports.enum(["all", "risk", "blocked", "unpaid", "paid", "no_pixel", "trial", "inactive"]).default("all"),
       page: external_exports.coerce.number().int().min(1).max(1e3).default(1)
     }), req.query);
     const term = q.q ? `%${q.q.replace(/[%_\\]/g, (c) => `\\${c}`)}%` : null;
     const where = `(${FILTERS[q.filter]}) AND ($1::text IS NULL OR email ILIKE $1 OR name ILIKE $1 OR org_name ILIKE $1)`;
     const [rows, counts] = await Promise.all([
-      ctx.db.query(`WITH b AS (${BASE}) SELECT * FROM b WHERE ${where} ORDER BY ${q.filter === "risk" ? "failed_24h DESC, shared_ip_accounts DESC," : ""} created_at DESC LIMIT 50 OFFSET $2`, [term, (q.page - 1) * 50]),
+      ctx.db.query(`WITH b AS (${BASE}) SELECT * FROM b WHERE ${where} ORDER BY ${q.filter === "risk" ? "failed_24h DESC, shared_ip_accounts DESC," : ""} ${q.filter === "inactive" ? "last_seen_at DESC NULLS LAST," : ""} created_at DESC LIMIT 50 OFFSET $2`, [term, (q.page - 1) * 50]),
       ctx.db.query(`WITH b AS (${BASE}) SELECT count(*)::int AS total, count(*) FILTER (WHERE ${RISK_SQL})::int AS risk,
               count(*) FILTER (WHERE blocked_at IS NOT NULL)::int AS blocked, count(*) FILTER (WHERE paid_count > 0)::int AS paid,
-              count(*) FILTER (WHERE pixels = 0)::int AS no_pixel FROM b WHERE ($1::text IS NULL OR email ILIKE $1 OR name ILIKE $1 OR org_name ILIKE $1)`, [term])
+              count(*) FILTER (WHERE pixels = 0)::int AS no_pixel,
+              count(*) FILTER (WHERE last_seen_at < now() - interval '7 days' AND blocked_at IS NULL)::int AS inactive FROM b WHERE ($1::text IS NULL OR email ILIKE $1 OR name ILIKE $1 OR org_name ILIKE $1)`, [term])
     ]);
     return jsonSafe({ users: rows.rows.map(present), counts: counts.rows[0], page: q.page, pageSize: 50 });
   });
@@ -99637,6 +99682,119 @@ ${f.whatsapp ? `<li>WhatsApp: <a href="https://wa.me/${esc3(f.whatsapp)}">+${esc
   app.options("/mcp", async (_req, reply) => reply.code(204).header("Access-Control-Allow-Origin", "*").header("Access-Control-Allow-Methods", "POST, GET, OPTIONS").header("Access-Control-Allow-Headers", "Content-Type, Accept, Mcp-Session-Id, Mcp-Protocol-Version").send());
 }
 
+// src/maintenance/reengage.ts
+import { createHmac as createHmac7, timingSafeEqual as timingSafeEqual3 } from "node:crypto";
+var REENGAGE_STEPS = [
+  { stage: 1, inactiveDays: 7, gapDays: 0 },
+  { stage: 2, inactiveDays: 21, gapDays: 14 }
+];
+var BATCH = 40;
+function unsubscribeToken(ctx, userId) {
+  return createHmac7("sha256", Buffer.from(ctx.config.ENCRYPTION_KEY, "base64")).update(`unsub:${userId}`).digest("base64url").slice(0, 32);
+}
+function checkUnsubscribeToken(ctx, userId, token) {
+  const a = Buffer.from(unsubscribeToken(ctx, userId));
+  const b = Buffer.from(String(token));
+  return a.length === b.length && timingSafeEqual3(a, b);
+}
+var unsubscribeUrl = (ctx, userId) => `${ctx.config.PUBLIC_API_URL}/v1/public/unsubscribe?u=${userId}&t=${unsubscribeToken(ctx, userId)}`;
+var firstName = (name2) => (name2 ?? "").trim().split(/\s+/)[0]?.slice(0, 40) || "";
+function loginUrl(ctx, email4, stage) {
+  const q = new URLSearchParams({ email: email4, utm_source: "email", utm_medium: "lembrete", utm_campaign: `volta_${stage}` });
+  return `${ctx.config.APP_URL}/entrar?${q}`;
+}
+function reengageMail(ctx, u, stage) {
+  const hi = firstName(u.name) ? `Oi, ${firstName(u.name)}!` : "Oi!";
+  const forgot = `${ctx.config.APP_URL}/esqueci-senha`;
+  const text = stage === 1 ? `${hi} Faz ${u.days} dias que voc\xEA n\xE3o entra no PayTracking.
+
+Seu painel continua do jeito que voc\xEA deixou: vendas aprovadas, campanhas, pixel e o envio de convers\xF5es para a Meta.
+
+D\xEA uma olhada em como est\xE3o as suas vendas hoje: ${loginUrl(ctx, u.email, 1)}
+
+N\xE3o lembra a senha? ${forgot}
+
+Qualquer d\xFAvida, \xE9 s\xF3 responder este e-mail.` : `${hi} Seu painel do PayTracking est\xE1 te esperando.
+
+Com ele voc\xEA v\xEA qual campanha realmente vende, recebe aviso a cada venda aprovada e manda as compras para a Meta pela API de Convers\xF5es, o que ajuda o algoritmo a achar mais compradores.
+
+Entre e confira em menos de um minuto: ${loginUrl(ctx, u.email, 2)}
+
+Esqueceu a senha? ${forgot}
+
+Se precisar de ajuda para configurar, responda este e-mail que a gente te ajuda.`;
+  return {
+    to: u.email,
+    subject: stage === 1 ? "Sentimos sua falta \u2014 PayTracking" : "Seu painel continua te esperando \u2014 PayTracking",
+    text,
+    kind: "marketing",
+    unsubscribeUrl: unsubscribeUrl(ctx, u.id),
+    buttons: ["Entrar no PayTracking", "Criar uma nova senha"]
+  };
+}
+var businessHours = (d) => {
+  const h = Number(new Intl.DateTimeFormat("en-US", { hour: "numeric", hour12: false, timeZone: "America/Sao_Paulo" }).format(d)) % 24;
+  return h >= 9 && h < 20;
+};
+async function runReengage(ctx, opts = {}) {
+  if (!opts.ignoreHours && !businessHours(ctx.now())) return 0;
+  await ctx.db.query(`UPDATE users SET reengage_stage = 0 WHERE reengage_stage > 0 AND last_active_at > reengage_sent_at`);
+  let sent = 0;
+  for (const step of [...REENGAGE_STEPS].reverse()) {
+    const r = await ctx.db.query(
+      `SELECT u.id, u.email, u.name, u.is_platform_admin,
+              floor(extract(epoch FROM ($1::timestamptz - u.last_active_at)) / 86400)::int AS days
+         FROM users u
+        WHERE u.marketing_opt_out_at IS NULL AND u.blocked_at IS NULL AND NOT u.is_platform_admin
+          AND u.last_active_at IS NOT NULL
+          AND u.last_active_at < $1::timestamptz - make_interval(days => $2)
+          AND u.reengage_stage = $3 - 1
+          AND (u.reengage_sent_at IS NULL OR u.reengage_sent_at < $1::timestamptz - make_interval(days => $4))
+        ORDER BY u.last_active_at DESC
+        LIMIT $5`,
+      [ctx.now(), step.inactiveDays, step.stage, step.gapDays, BATCH - sent]
+    );
+    for (const u of r.rows) {
+      const claim2 = await ctx.db.query(
+        `UPDATE users SET reengage_stage = $2, reengage_sent_at = $3 WHERE id = $1 AND reengage_stage = $2 - 1 RETURNING id`,
+        [u.id, step.stage, ctx.now()]
+      );
+      if (!claim2.rowCount) continue;
+      try {
+        await ctx.mailer.send(reengageMail(ctx, u, step.stage));
+        await ctx.db.query(`INSERT INTO audit_log(user_id, action, target) VALUES ($1, 'reengage.email', $2)`, [u.id, String(step.stage)]);
+        sent++;
+      } catch (e) {
+        ctx.log.warn({ err: String(e).slice(0, 200) }, "lembrete de volta n\xE3o enviado");
+      }
+    }
+    if (sent >= BATCH) break;
+  }
+  return sent;
+}
+var page = (title, body) => `<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>${title} \u2014 PayTracking</title></head>
+<body style="margin:0;background:#f1f0f7;font-family:Inter,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#0b0d1a"><main style="max-width:480px;margin:64px auto;padding:0 16px">
+<div style="background:#fff;border-radius:20px;padding:32px;box-shadow:0 1px 3px rgba(16,12,40,.06)"><p style="margin:0 0 8px;font-weight:700;color:#6d4aff">PayTracking</p>
+<h1 style="margin:0 0 12px;font-size:22px">${title}</h1>${body}</div></main></body></html>`;
+function reengageRoutes(app, ctx) {
+  const valid = (u, t) => /^[0-9a-f-]{36}$/i.test(String(u ?? "")) && checkUnsubscribeToken(ctx, String(u), String(t ?? ""));
+  app.get("/v1/public/unsubscribe", async (req, reply) => {
+    const q = req.query;
+    reply.header("Content-Type", "text/html; charset=utf-8").header("Cache-Control", "no-store").header("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'");
+    if (!valid(q.u, q.t)) return reply.code(400).send(page("Link inv\xE1lido", "<p>Este link de descadastro n\xE3o \xE9 v\xE1lido.</p>"));
+    const action = `/v1/public/unsubscribe?u=${encodeURIComponent(String(q.u))}&t=${encodeURIComponent(String(q.t))}`;
+    return reply.send(page("Parar de receber lembretes?", `<p style="line-height:1.6;color:#2b2f40">Voc\xEA n\xE3o vai mais receber e-mails de lembrete do PayTracking. Os avisos importantes da sua conta (senha, seguran\xE7a, pagamento) continuam chegando.</p>
+<form method="post" action="${action}"><button type="submit" style="margin-top:12px;padding:12px 22px;border:0;border-radius:12px;background:#6d4aff;color:#fff;font-weight:700;font-size:15px;cursor:pointer">Sim, parar de receber</button></form>`));
+  });
+  app.post("/v1/public/unsubscribe", async (req, reply) => {
+    const q = req.query;
+    if (!valid(q.u, q.t)) return reply.code(400).send({ ok: false });
+    await ctx.db.query("UPDATE users SET marketing_opt_out_at = COALESCE(marketing_opt_out_at, now()) WHERE id = $1", [q.u]);
+    reply.header("Content-Type", "text/html; charset=utf-8").header("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'");
+    return reply.send(page("Pronto", '<p style="line-height:1.6;color:#2b2f40">Voc\xEA n\xE3o vai mais receber lembretes. Se mudar de ideia, \xE9 s\xF3 religar em Configura\xE7\xF5es no painel.</p>'));
+  });
+}
+
 // src/lib/flood.ts
 var FloodGuard = class {
   constructor(windowMs = 6e4, maxKeys = 5e4) {
@@ -99885,6 +100043,7 @@ Canonical: ${ctx.config.APP_URL.replace(/\/$/, "")}/.well-known/security.txt
   agentRoutes(app, ctx);
   platformTrackingRoutes(app, ctx);
   supportRoutes(app, ctx);
+  reengageRoutes(app, ctx);
   const here2 = path4.dirname(fileURLToPath2(import.meta.url));
   const firstDir = (...dirs) => dirs.find((d) => existsSync2(d)) ?? dirs[dirs.length - 1];
   const pixelDir = ctx.config.PIXEL_DIST_DIR || firstDir(path4.join(here2, "pixel"), path4.resolve(here2, "../../../packages/pixel/dist"));
@@ -100084,6 +100243,7 @@ function startWorker(ctx, opts = {}) {
   let lastFx = 0;
   let lastMaint = 0;
   let lastBilling = 0;
+  let lastReengage = 0;
   let woken = false;
   let wakeUp = null;
   const sleep = (ms) => new Promise((resolve3) => {
@@ -100130,6 +100290,12 @@ function startWorker(ctx, opts = {}) {
           reconcileBilling(ctx).then((n) => {
             if (n) ctx.log.info({ n }, "assinaturas liberadas pela consulta \xE0 Woovi");
           }).catch((e) => ctx.log.warn({ err: String(e) }, "confer\xEAncia de PIX falhou"));
+        }
+        if (now - lastReengage > 18e5) {
+          lastReengage = now;
+          runReengage(ctx).then((n) => {
+            if (n) ctx.log.info({ n }, "lembretes de volta enviados");
+          }).catch((e) => ctx.log.warn({ err: String(e) }, "lembretes de volta falharam"));
         }
         if (now - lastMaint > 36e5) {
           lastMaint = now;
