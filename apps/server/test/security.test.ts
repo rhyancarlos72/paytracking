@@ -242,6 +242,60 @@ describe('assinatura Woovi — renovação idempotente (P-07)', () => {
   });
 });
 
+describe('assinatura Woovi — confirmação pela API (webhook sem assinatura válida)', () => {
+  const mkCharge = async () => {
+    const acc = await newAccount(env);
+    await env.db.query(`UPDATE organizations SET plan_status = 'trial', plan_expires_at = now() - interval '20 days' WHERE id = $1`, [acc.orgId]);
+    env.fake.on(/openpix\.com\.br\/api\/v1\/charge$/, async (_u, init) => {
+      const b = JSON.parse(String(init?.body));
+      return new Response(JSON.stringify({ charge: { correlationID: b.correlationID, identifier: 'idx', brCode: '000201x', value: b.value } }), { status: 200 });
+    });
+    const ch = await acc.client.post('/v1/billing/charge');
+    return { acc, corr: ch.data.charge.correlation_id as string };
+  };
+  const wooviSays = (corr: string, status: string, value = 4700) =>
+    env.fake.on(new RegExp(`openpix\\.com\\.br/api/v1/charge/${corr}$`), async () =>
+      new Response(JSON.stringify({ charge: { correlationID: corr, status, value } }), { status: 200 }));
+
+  it('aviso com assinatura que não bate: a API diz pago → libera o plano uma vez', async () => {
+    const { acc, corr } = await mkCharge();
+    wooviSays(corr, 'COMPLETED');
+    const raw = JSON.stringify({ event: 'OPENPIX:CHARGE_COMPLETED', charge: { correlationID: corr, status: 'COMPLETED', value: 4700 } });
+    const r = await env.app.inject({ method: 'POST', url: '/v1/webhooks/woovi', payload: raw, headers: { 'content-type': 'application/json', 'x-webhook-signature': 'assinatura-rsa-da-woovi' } });
+    expect(r.statusCode).toBe(200);
+    const org = (await env.db.query('SELECT plan_status, plan_expires_at FROM organizations WHERE id = $1', [acc.orgId])).rows[0];
+    expect(org.plan_status).toBe('active');
+    expect(Math.round((org.plan_expires_at.getTime() - Date.now()) / 86_400_000)).toBe(30);
+    const again = await env.app.inject({ method: 'POST', url: '/v1/webhooks/woovi', payload: raw, headers: { 'content-type': 'application/json', 'x-webhook-signature': 'x' } });
+    expect(again.json()).toMatchObject({ duplicate: true });
+    expect((await acc.client.get('/v1/auth/me')).data.plan.blocked).toBe(false);
+  });
+
+  it('aviso falso (API diz que não foi pago) não libera nada', async () => {
+    const { acc, corr } = await mkCharge();
+    wooviSays(corr, 'ACTIVE');
+    const raw = JSON.stringify({ event: 'OPENPIX:CHARGE_COMPLETED', charge: { correlationID: corr, status: 'COMPLETED', value: 4700 } });
+    const r = await env.app.inject({ method: 'POST', url: '/v1/webhooks/woovi', payload: raw, headers: { 'content-type': 'application/json', 'x-webhook-signature': 'x' } });
+    expect(r.statusCode).toBe(200);
+    expect((await env.db.query('SELECT plan_status FROM organizations WHERE id = $1', [acc.orgId])).rows[0].plan_status).toBe('trial');
+    expect((await env.db.query('SELECT status FROM billing_charges WHERE correlation_id = $1', [corr])).rows[0].status).toBe('pending');
+  });
+
+  it('sem webhook nenhum: a tela de pagamento confere na Woovi e libera; a varredura do worker também', async () => {
+    const { acc, corr } = await mkCharge();
+    wooviSays(corr, 'COMPLETED');
+    const b = await acc.client.get('/v1/billing');
+    expect(b.status).toBe(200);
+    expect(b.data.charges[0].status).toBe('paid');
+    expect(b.data.plan.status).toBe('active');
+    const { reconcileBilling } = await import('../src/billing/routes.js');
+    const other = await mkCharge();
+    wooviSays(other.corr, 'COMPLETED');
+    expect(await reconcileBilling(env.ctx)).toBe(1);
+    expect((await env.db.query('SELECT plan_status FROM organizations WHERE id = $1', [other.acc.orgId])).rows[0].plan_status).toBe('active');
+  });
+});
+
 describe('cenário 19 — banco indisponível', () => {
   it('healthz responde 503 sem derrubar o processo', async () => {
     const { createPool } = await import('@pt/db');

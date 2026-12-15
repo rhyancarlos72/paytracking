@@ -4,6 +4,7 @@ import { refreshRates } from './fx/service.js';
 import { raiseAlert } from './capi/outbox.js';
 import { onWake } from './capi/wake.js';
 import { cleanupEvents } from './maintenance/events.js';
+import { reconcileBilling } from './billing/routes.js';
 
 /**
  * Worker: entrega da CAPI (loop curto), câmbio (a cada 6h), retenção e manutenção (a cada hora).
@@ -57,6 +58,7 @@ export function startWorker(ctx: Ctx, opts: { intervalMs?: number; idleMaxMs?: n
   const idleMax = opts.idleMaxMs ?? ctx.config.CAPI_IDLE_POLL_SECONDS * 1000;
   let lastFx = 0;
   let lastMaint = 0;
+  let lastBilling = 0;
   let woken = false;
   let wakeUp: (() => void) | null = null;
   const sleep = (ms: number) => new Promise<void>((resolve) => {
@@ -87,6 +89,12 @@ export function startWorker(ctx: Ctx, opts: { intervalMs?: number; idleMaxMs?: n
         if (now - lastFx > 6 * 3600_000) {
           lastFx = now;
           refreshRates(ctx).then((r) => ctx.log.info(r, 'câmbio atualizado')).catch((e) => ctx.log.warn({ err: String(e) }, 'câmbio falhou'));
+        }
+        // PIX da assinatura: confere na Woovi as cobranças em aberto (caso o webhook não chegue)
+        if (now - lastBilling > 120_000) {
+          lastBilling = now;
+          reconcileBilling(ctx).then((n) => { if (n) ctx.log.info({ n }, 'assinaturas liberadas pela consulta à Woovi'); })
+            .catch((e) => ctx.log.warn({ err: String(e) }, 'conferência de PIX falhou'));
         }
         if (now - lastMaint > 3600_000) {
           lastMaint = now;
