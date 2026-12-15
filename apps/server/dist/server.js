@@ -98595,13 +98595,89 @@ var PERIOD_DAYS = 30;
 function wooviSignature(rawBody, secret) {
   return createHmac6("sha256", secret).update(rawBody, "utf8").digest("base64");
 }
+async function applyPaid(ctx, correlationID, value) {
+  return tx(ctx.db, async (c) => {
+    const r = await c.query(
+      `UPDATE billing_charges SET status = 'paid', paid_at = now() WHERE correlation_id = $1 AND status <> 'paid' RETURNING org_id, amount_minor, period_days`,
+      [correlationID]
+    );
+    const row = r.rows[0];
+    if (!row) {
+      const exists = await c.query("SELECT 1 FROM billing_charges WHERE correlation_id = $1", [correlationID]);
+      return { status: 200, body: { ok: true, duplicate: !!exists.rowCount, unknown: !exists.rowCount } };
+    }
+    if (!Number.isFinite(value) || value <= 0 || BigInt(Math.round(value)) < BigInt(row.amount_minor)) {
+      throw new AppError(400, "amount_mismatch", "Valor pago menor que o da cobran\xE7a");
+    }
+    await c.query(
+      `UPDATE organizations SET plan_status = 'active', plan_started_at = COALESCE(plan_started_at, now()),
+              plan_expires_at = GREATEST(COALESCE(plan_expires_at, now()), now()) + make_interval(days => $2), updated_at = now()
+        WHERE id = $1 AND plan_status <> 'exempt'`,
+      [row.org_id, row.period_days ?? PERIOD_DAYS]
+    );
+    await c.query(`INSERT INTO audit_log(org_id, action, target) VALUES ($1, 'billing.paid', $2)`, [row.org_id, correlationID]);
+    await trackSubscriptionPurchase(ctx, c, { orgId: row.org_id, amountMinor: row.amount_minor, correlationId: correlationID });
+    return { status: 200, body: { ok: true, renewed: true } };
+  });
+}
+async function confirmWithWoovi(ctx, correlationID) {
+  if (!ctx.config.WOOVI_APP_ID || !correlationID) return null;
+  let j;
+  try {
+    const res = await ctx.fetch(`${ctx.config.WOOVI_API_BASE}/api/v1/charge/${encodeURIComponent(correlationID)}`, {
+      headers: { Authorization: ctx.config.WOOVI_APP_ID },
+      signal: AbortSignal.timeout(1e4)
+    });
+    if (!res.ok) {
+      ctx.log.warn({ http: res.status }, "Woovi: falha ao consultar cobran\xE7a");
+      return null;
+    }
+    j = await res.json();
+  } catch (e) {
+    ctx.log.warn({ err: String(e) }, "Woovi: sem resposta ao consultar cobran\xE7a");
+    return null;
+  }
+  const ch = j?.charge ?? {};
+  const status = String(ch.status ?? "");
+  if (String(ch.correlationID ?? correlationID) !== correlationID) return null;
+  if (status === "COMPLETED") {
+    const out = await applyPaid(ctx, correlationID, Number(ch.value ?? 0)).catch((e) => {
+      ctx.log.error({ err: String(e) }, "Woovi: cobran\xE7a paga mas n\xE3o deu para liberar o plano");
+      return null;
+    });
+    if (out?.body && "renewed" in out.body) ctx.log.info({ via: "api" }, "assinatura liberada pela consulta \xE0 Woovi");
+  }
+  return status;
+}
+async function reconcileBilling(ctx) {
+  if (!ctx.config.WOOVI_APP_ID) return 0;
+  const r = await ctx.db.query(
+    `SELECT correlation_id FROM billing_charges WHERE status = 'pending' AND created_at > now() - interval '26 hours' ORDER BY created_at DESC LIMIT 50`
+  );
+  let paid = 0;
+  for (const row of r.rows) if (await confirmWithWoovi(ctx, row.correlation_id) === "COMPLETED") paid++;
+  return paid;
+}
+var lastCheck = /* @__PURE__ */ new Map();
 function billingRoutes(app, ctx) {
   app.get("/v1/public/plan", async (_req, reply) => {
     reply.header("Cache-Control", "public, max-age=300");
     return { priceMinor: ctx.config.PLAN_PRICE_MINOR, currency: "BRL", trialDays: ctx.config.PLAN_TRIAL_DAYS };
   });
   app.get("/v1/billing", async (req) => {
-    const a = requireRole(req, "viewer", { allowExpiredPlan: true });
+    let a = requireRole(req, "viewer", { allowExpiredPlan: true });
+    const open2 = await ctx.db.query(
+      `SELECT correlation_id FROM billing_charges WHERE org_id = $1 AND status = 'pending' AND created_at > now() - interval '26 hours' ORDER BY created_at DESC LIMIT 1`,
+      [a.org.id]
+    );
+    const t = Date.now();
+    if (open2.rows[0] && t - (lastCheck.get(a.org.id) ?? 0) > 15e3) {
+      lastCheck.set(a.org.id, t);
+      if (await confirmWithWoovi(ctx, open2.rows[0].correlation_id) === "COMPLETED") {
+        const o = await ctx.db.query("SELECT * FROM organizations WHERE id = $1", [a.org.id]);
+        if (o.rows[0]) a = { ...a, org: { ...a.org, ...o.rows[0] } };
+      }
+    }
     const charges = await ctx.db.query(
       `SELECT id, correlation_id, amount_minor, status, paid_at, expires_at, created_at, br_code, qr_code_image, payment_link_url
          FROM billing_charges WHERE org_id = $1 ORDER BY created_at DESC LIMIT 24`,
@@ -98654,44 +98730,30 @@ function billingRoutes(app, ctx) {
   async function wooviWebhook(req) {
     const raw = req.rawBody ?? "";
     const secret = ctx.config.WOOVI_WEBHOOK_SECRET;
-    if (!secret) return { status: 503, body: { ok: false, error: "webhook_secret_not_configured" } };
     const sig = String(req.headers["x-webhook-signature"] ?? "");
-    if (!sig || !safeEqual(wooviSignature(raw, secret), sig)) return { status: 401, body: { ok: false, error: "invalid_signature" } };
     let data;
     try {
       data = JSON.parse(raw);
     } catch {
-      return { status: 400, body: { ok: false, error: "invalid_json" } };
+      data = null;
     }
-    const event = String(data?.event ?? "");
     const charge = data?.charge ?? data?.pix?.charge ?? {};
+    const correlationID = String(charge?.correlationID ?? data?.correlationID ?? "");
+    const signed = !!secret && !!sig && safeEqual(wooviSignature(raw, secret), sig);
+    if (!signed) {
+      const known = correlationID ? await ctx.db.query("SELECT status FROM billing_charges WHERE correlation_id = $1", [correlationID]) : null;
+      if (!known?.rowCount) return { status: 401, body: { ok: false, error: "invalid_signature" } };
+      if (known.rows[0].status === "paid") return { status: 200, body: { ok: true, duplicate: true } };
+      const st = await confirmWithWoovi(ctx, correlationID);
+      if (st === null) return { status: 503, body: { ok: false, error: "verify_unavailable" } };
+      return { status: 200, body: { ok: true, verified: st } };
+    }
+    if (!data) return { status: 400, body: { ok: false, error: "invalid_json" } };
+    const event = String(data?.event ?? "");
     const paid = ["OPENPIX:CHARGE_COMPLETED", "OPENPIX:TRANSACTION_RECEIVED"].includes(event) || ["COMPLETED", "CONFIRMED"].includes(String(charge?.status ?? ""));
     if (!paid) return { status: 200, body: { ok: true, ignored: event || "not_paid" } };
-    const correlationID = String(charge?.correlationID ?? data?.correlationID ?? "");
     const value = Number(charge?.value ?? data?.pix?.value ?? 0);
-    return tx(ctx.db, async (c) => {
-      const r = await c.query(
-        `UPDATE billing_charges SET status = 'paid', paid_at = now() WHERE correlation_id = $1 AND status <> 'paid' RETURNING org_id, amount_minor, period_days`,
-        [correlationID]
-      );
-      const row = r.rows[0];
-      if (!row) {
-        const exists = await c.query("SELECT 1 FROM billing_charges WHERE correlation_id = $1", [correlationID]);
-        return { status: 200, body: { ok: true, duplicate: !!exists.rowCount, unknown: !exists.rowCount } };
-      }
-      if (!Number.isFinite(value) || value <= 0 || BigInt(Math.round(value)) < BigInt(row.amount_minor)) {
-        throw new AppError(400, "amount_mismatch", "Valor pago menor que o da cobran\xE7a");
-      }
-      await c.query(
-        `UPDATE organizations SET plan_status = 'active', plan_started_at = COALESCE(plan_started_at, now()),
-                plan_expires_at = GREATEST(COALESCE(plan_expires_at, now()), now()) + make_interval(days => $2), updated_at = now()
-          WHERE id = $1 AND plan_status <> 'exempt'`,
-        [row.org_id, row.period_days ?? PERIOD_DAYS]
-      );
-      await c.query(`INSERT INTO audit_log(org_id, action, target) VALUES ($1, 'billing.paid', $2)`, [row.org_id, correlationID]);
-      await trackSubscriptionPurchase(ctx, c, { orgId: row.org_id, amountMinor: row.amount_minor, correlationId: correlationID });
-      return { status: 200, body: { ok: true, renewed: true } };
-    });
+    return applyPaid(ctx, correlationID, value);
   }
   for (const path5 of ["/v1/webhooks/woovi", "/api/billing_webhook.php"]) {
     app.post(path5, async (req, reply) => {
@@ -100021,6 +100083,7 @@ function startWorker(ctx, opts = {}) {
   const idleMax = opts.idleMaxMs ?? ctx.config.CAPI_IDLE_POLL_SECONDS * 1e3;
   let lastFx = 0;
   let lastMaint = 0;
+  let lastBilling = 0;
   let woken = false;
   let wakeUp = null;
   const sleep = (ms) => new Promise((resolve3) => {
@@ -100061,6 +100124,12 @@ function startWorker(ctx, opts = {}) {
         if (now - lastFx > 6 * 36e5) {
           lastFx = now;
           refreshRates(ctx).then((r) => ctx.log.info(r, "c\xE2mbio atualizado")).catch((e) => ctx.log.warn({ err: String(e) }, "c\xE2mbio falhou"));
+        }
+        if (now - lastBilling > 12e4) {
+          lastBilling = now;
+          reconcileBilling(ctx).then((n) => {
+            if (n) ctx.log.info({ n }, "assinaturas liberadas pela consulta \xE0 Woovi");
+          }).catch((e) => ctx.log.warn({ err: String(e) }, "confer\xEAncia de PIX falhou"));
         }
         if (now - lastMaint > 36e5) {
           lastMaint = now;
