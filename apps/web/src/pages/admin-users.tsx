@@ -20,10 +20,64 @@ interface AdminUser {
 }
 
 /** mensagem pronta para o WhatsApp: nome + link de entrar com o e-mail já preenchido */
-function waMessage(u: AdminUser): string {
+function waMessage(u: { name: string | null; email: string }, stage = 1): string {
   const first = (u.name ?? '').trim().split(/\s+/)[0];
-  const link = `${location.origin}/entrar?email=${encodeURIComponent(u.email)}&utm_source=whatsapp&utm_medium=suporte`;
-  return `Oi${first ? `, ${first}` : ''}! Aqui é da equipe PayTracking 👋 Vi que faz um tempinho que você não entra no painel. Ficou alguma dúvida ou travou em alguma configuração? Posso te ajudar por aqui.\n\nPara entrar: ${link}\nSe não lembrar a senha, é só clicar em "Esqueci minha senha".`;
+  const link = `${location.origin}/entrar?email=${encodeURIComponent(u.email)}&utm_source=whatsapp&utm_medium=lembrete&utm_campaign=volta_${stage}`;
+  const hi = `Oi${first ? `, ${first}` : ''}! Aqui é da equipe PayTracking 👋`;
+  const body = stage >= 2
+    ? 'Passando para lembrar que o seu painel continua aqui, com tudo configurado. Se quiser, te ajudo a deixar o rastreio redondo em poucos minutos, é só me responder.'
+    : 'Vi que faz um tempinho que você não entra no painel. Ficou alguma dúvida ou travou em alguma configuração? Posso te ajudar por aqui.';
+  return `${hi} ${body}\n\nPara entrar: ${link}\nSe não lembrar a senha, é só clicar em "Esqueci minha senha".`;
+}
+
+interface WaItem { id: string; name: string | null; email: string; phone: string; lastActiveAt: string; days: number; stage: number }
+
+/** "Chamar hoje no WhatsApp": quem completou 7 ou 21 dias sem entrar. Clicar abre a conversa pronta e tira da fila. */
+function WhatsAppQueue() {
+  const qc = useQueryClient();
+  const toast = useToast();
+  const [openList, setOpenList] = useState(true);
+  const q = useQuery<{ due: WaItem[]; inactiveWithoutPhone: number }>({ queryKey: ['wa-queue'], queryFn: ({ signal }) => get('/v1/admin/whatsapp-queue', signal) });
+  const done = useMutation({
+    mutationFn: (v: { id: string; stage: number; skipped?: boolean }) => post(`/v1/admin/users/${v.id}/whatsapp-done`, { stage: v.stage, skipped: !!v.skipped }),
+    onSuccess: () => { void qc.invalidateQueries({ queryKey: ['wa-queue'] }); void qc.invalidateQueries({ queryKey: ['admin-users'] }); },
+    onError: (e) => toast.err(e),
+  });
+  if (!q.data) return null;
+  const n = q.data.due.length;
+  return (
+    <div className="card mb-5 overflow-hidden">
+      <button type="button" onClick={() => setOpenList(!openList)} className="flex w-full items-center gap-3 px-5 py-4 text-left">
+        <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-ok/10 text-ok"><MessageCircle className="h-5 w-5" aria-hidden /></span>
+        <span className="min-w-0 flex-1">
+          <span className="block font-semibold">Chamar hoje no WhatsApp {n > 0 && <Badge tone="ok">{n}</Badge>}</span>
+          <span className="block text-xs text-muted">
+            {n ? 'Quem completou 7 dias (1ª mensagem) ou 21 dias (2ª) sem entrar. Clique, envie no WhatsApp e a pessoa sai da lista.' : 'Ninguém para chamar hoje.'}
+            {q.data.inactiveWithoutPhone > 0 && ` ${q.data.inactiveWithoutPhone} inativo(s) sem WhatsApp cadastrado recebem só o e-mail.`}
+          </span>
+        </span>
+      </button>
+      {openList && n > 0 && (
+        <ul className="divide-y divide-border border-t border-border">
+          {q.data.due.map((u) => (
+            <li key={u.id} className="flex flex-wrap items-center gap-3 px-5 py-3">
+              <div className="min-w-0 flex-1">
+                <p className="truncate text-sm font-semibold">{u.name ?? u.email}</p>
+                <p className="truncate text-xs text-muted">{formatPhone(u.phone)} · {u.days} dias sem entrar · {u.stage === 1 ? '1ª mensagem' : '2ª mensagem'}</p>
+              </div>
+              <a href={whatsappLink(u.phone, waMessage(u, u.stage))} target="_blank" rel="noopener noreferrer"
+                onClick={() => done.mutate({ id: u.id, stage: u.stage })}
+                className="inline-flex h-9 items-center gap-2 rounded-xl bg-ok px-3 text-sm font-semibold text-white hover:opacity-90">
+                <MessageCircle className="h-4 w-4" aria-hidden />Abrir WhatsApp
+              </a>
+              <button type="button" className="h-9 rounded-xl px-3 text-sm font-medium text-muted hover:bg-surface-2" disabled={done.isPending}
+                onClick={() => done.mutate({ id: u.id, stage: u.stage, skipped: true })}>Pular</button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
 }
 const REENGAGE_LABEL = ['', '1º lembrete enviado', '2º lembrete enviado'];
 interface ListResp { users: AdminUser[]; counts: { total: number; risk: number; blocked: number; paid: number; no_pixel: number; inactive?: number }; page: number; pageSize: number }
@@ -64,6 +118,7 @@ export function AdminUsers() {
   });
   return (
     <>
+      <WhatsAppQueue />
       <div className="mb-4 flex flex-wrap items-center gap-2">
         <div role="radiogroup" aria-label="Filtrar usuários" className="no-scrollbar flex max-w-full gap-1 overflow-x-auto rounded-2xl border border-border bg-surface p-1.5">
           {FILTERS.map((f) => {

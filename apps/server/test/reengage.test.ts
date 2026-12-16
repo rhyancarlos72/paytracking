@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { newAccount, setup, type TestEnv } from './helpers.js';
+import { newAccount, newPlatformAdmin, setup, type TestEnv } from './helpers.js';
 import { reengageMail, runReengage, unsubscribeToken } from '../src/maintenance/reengage.js';
 import { mailHeaders, renderHtml } from '../src/lib/mailer.js';
 
@@ -107,5 +107,46 @@ describe('recuperação de quem parou de entrar', () => {
     expect(bad.data.error.message).toContain('WhatsApp inválido');
     await a.client.patch('/v1/auth/preferences', { phone: '' });
     expect((await a.client.get('/v1/auth/me')).data.user.phone).toBeNull();
+  });
+});
+
+describe('fila "Chamar hoje no WhatsApp" do admin', () => {
+  it('7 dias → 1ª mensagem; marcar tira da fila; 21 dias e 14 depois → 2ª; voltou a entrar → recomeça; só admin vê', async () => {
+    const admin = await newPlatformAdmin(env);
+    const a = await newAccount(env);
+    const semFone = await newAccount(env);
+    await env.db.query(`UPDATE users SET phone = '5511999998888' WHERE id = $1`, [a.userId]);
+    await setActive(a.userId, 8);
+    await setActive(semFone.userId, 8);
+    const fila = async () => (await admin.client.get('/v1/admin/whatsapp-queue')).data as { due: Array<{ id: string; stage: number }>; inactiveWithoutPhone: number };
+    const mine = async () => (await fila()).due.find((x) => x.id === a.userId);
+
+    expect((await a.client.get('/v1/admin/whatsapp-queue')).status).toBe(403);
+    expect((await a.client.post(`/v1/admin/users/${a.userId}/whatsapp-done`, { stage: 1 })).status).toBe(403);
+
+    const f = await fila();
+    expect(f.due.find((x) => x.id === a.userId)?.stage).toBe(1);
+    expect(f.due.some((x) => x.id === semFone.userId)).toBe(false);
+    expect(f.inactiveWithoutPhone).toBeGreaterThanOrEqual(1);
+
+    expect((await admin.client.post(`/v1/admin/users/${a.userId}/whatsapp-done`, { stage: 1 })).status).toBe(200);
+    expect(await mine()).toBeUndefined();
+
+    await setActive(a.userId, 22);
+    expect(await mine()).toBeUndefined(); // 1ª foi agora há pouco
+    await env.db.query('UPDATE users SET wa_sent_at = $2 WHERE id = $1', [a.userId, ago(15)]);
+    expect((await mine())?.stage).toBe(2);
+    await admin.client.post(`/v1/admin/users/${a.userId}/whatsapp-done`, { stage: 2, skipped: true });
+    await env.db.query('UPDATE users SET wa_sent_at = $2, last_active_at = $3 WHERE id = $1', [a.userId, ago(60), ago(90)]);
+    expect(await mine()).toBeUndefined(); // depois da 2ª, nunca mais
+
+    await env.db.query('UPDATE users SET last_active_at = now() WHERE id = $1', [a.userId]); // voltou
+    await fila();
+    expect((await env.db.query('SELECT wa_stage FROM users WHERE id = $1', [a.userId])).rows[0].wa_stage).toBe(0);
+    await setActive(a.userId, 9);
+    expect((await mine())?.stage).toBe(1);
+
+    await env.db.query('UPDATE users SET marketing_opt_out_at = now() WHERE id = $1', [a.userId]);
+    expect(await mine()).toBeUndefined(); // desligou os lembretes
   });
 });
