@@ -16,7 +16,7 @@ export async function getNotifyStyle(ctx: Ctx, orgId: string): Promise<NotifySty
 }
 
 /**
- * Texto do push de venda. A assinatura (ex.: "@rhyan.alb") substitui o nome do pixel e aparece também
+ * Texto do push de venda. A assinatura (ex.: "@seuperfil") substitui o nome do pixel e aparece também
  * no modo privado, porque foi o próprio usuário que escolheu mostrá-la.
  */
 export function saleTexts(style: NotifyStyle, amount: string, pixelName: string | null, provider: string) {

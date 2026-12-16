@@ -461,7 +461,7 @@ function PushCard() {
 
 interface NotifyStyle { title: string | null; label: string | null }
 
-/** Título e assinatura das notificações de venda (ex.: "@rhyan.alb" no lugar do nome do pixel). */
+/** Título e assinatura das notificações de venda (ex.: "@seuperfil" no lugar do nome do pixel). */
 function NotifyStyleCard() {
   const s = useSession();
   const toast = useToast();
@@ -486,7 +486,7 @@ function NotifyStyleCard() {
             <Input id="nt" maxLength={60} disabled={!canEdit} placeholder="Venda aprovada! 🔥" value={v.title} onChange={(e) => setV({ ...v, title: e.target.value })} />
           </Field>
           <Field label="Nome no aviso" htmlFor="nl" hint="Vazio = nome do pixel">
-            <Input id="nl" maxLength={60} disabled={!canEdit} placeholder="@rhyan.alb" value={v.label} onChange={(e) => setV({ ...v, label: e.target.value })} />
+            <Input id="nl" maxLength={60} disabled={!canEdit} placeholder="@seuperfil" value={v.label} onChange={(e) => setV({ ...v, label: e.target.value })} />
           </Field>
         </div>
         <div>
