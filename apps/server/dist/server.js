@@ -99054,6 +99054,58 @@ function adminUserRoutes(app, ctx) {
   });
 }
 
+// src/admin/whatsapp-queue.ts
+var WA_STEPS = [
+  { stage: 1, inactiveDays: 7, gapDays: 0 },
+  { stage: 2, inactiveDays: 21, gapDays: 14 }
+];
+async function whatsappQueue(ctx) {
+  await ctx.db.query(`UPDATE users SET wa_stage = 0 WHERE wa_stage > 0 AND last_active_at > wa_sent_at`);
+  const r = await ctx.db.query(
+    `SELECT u.id, u.name, u.email, u.phone, u.last_active_at, u.wa_stage + 1 AS stage,
+            floor(extract(epoch FROM ($1::timestamptz - u.last_active_at)) / 86400)::int AS days
+       FROM users u
+      WHERE u.phone IS NOT NULL AND u.marketing_opt_out_at IS NULL AND u.blocked_at IS NULL AND NOT u.is_platform_admin
+        AND u.last_active_at IS NOT NULL
+        AND ((u.wa_stage = 0 AND u.last_active_at < $1::timestamptz - make_interval(days => $2))
+          OR (u.wa_stage = 1 AND u.last_active_at < $1::timestamptz - make_interval(days => $3)
+              AND u.wa_sent_at < $1::timestamptz - make_interval(days => $4)))
+      ORDER BY u.last_active_at DESC
+      LIMIT 100`,
+    [ctx.now(), WA_STEPS[0].inactiveDays, WA_STEPS[1].inactiveDays, WA_STEPS[1].gapDays]
+  );
+  const noPhone = await ctx.db.query(
+    `SELECT count(*)::int AS n FROM users u WHERE u.phone IS NULL AND u.blocked_at IS NULL AND NOT u.is_platform_admin
+        AND u.marketing_opt_out_at IS NULL AND u.last_active_at < $1::timestamptz - interval '7 days'`,
+    [ctx.now()]
+  );
+  return {
+    due: r.rows.map((u) => ({ id: u.id, name: u.name, email: u.email, phone: u.phone, lastActiveAt: u.last_active_at, days: u.days, stage: Number(u.stage) })),
+    inactiveWithoutPhone: noPhone.rows[0]?.n ?? 0
+  };
+}
+function whatsappQueueRoutes(app, ctx) {
+  app.get("/v1/admin/whatsapp-queue", async (req) => {
+    requirePlatformAdmin(req);
+    return jsonSafe(await whatsappQueue(ctx));
+  });
+  app.post("/v1/admin/users/:id/whatsapp-done", async (req) => {
+    const admin = requirePlatformAdmin(req);
+    const { id } = parse5(external_exports.object({ id: external_exports.string().uuid() }), req.params);
+    const b = parse5(external_exports.object({ stage: external_exports.number().int().min(1).max(2), skipped: external_exports.boolean().default(false) }), req.body);
+    const r = await ctx.db.query(
+      `UPDATE users SET wa_stage = GREATEST(wa_stage, $2), wa_sent_at = $3 WHERE id = $1 RETURNING id`,
+      [id, b.stage, ctx.now()]
+    );
+    if (!r.rowCount) throw notFound("Usu\xE1rio n\xE3o encontrado.");
+    await ctx.db.query(
+      `INSERT INTO audit_log(user_id, action, target, metadata) VALUES ($1, $2, $3, $4)`,
+      [admin.user.id, b.skipped ? "admin.whatsapp_skipped" : "admin.whatsapp_sent", id, JSON.stringify({ stage: b.stage })]
+    );
+    return { ok: true };
+  });
+}
+
 // src/notifications/sound.ts
 var MAX_SOUND_BYTES = 1024 * 1024;
 function sniffAudio(b) {
@@ -100037,6 +100089,7 @@ Canonical: ${ctx.config.APP_URL.replace(/\/$/, "")}/.well-known/security.txt
   billingRoutes(app, ctx);
   adminRoutes(app, ctx);
   adminUserRoutes(app, ctx);
+  whatsappQueueRoutes(app, ctx);
   pushRoutes(app, ctx);
   saleSoundRoutes(app, ctx);
   legalRoutes(app, ctx);
