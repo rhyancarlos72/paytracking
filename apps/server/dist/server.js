@@ -95308,21 +95308,10 @@ async function loadPixel(ctx, orgId, id) {
   return r.rows[0];
 }
 async function setProducts(c, orgId, pixelId, ids) {
-  if (ids.length) {
-    const clash = await c.query(
-      `SELECT pp.product_id, p.name FROM pixel_products pp JOIN pixels p ON p.id = pp.pixel_id
-        WHERE pp.org_id = $1 AND pp.pixel_id <> $2 AND pp.product_id = ANY($3)`,
-      [orgId, pixelId, ids]
-    );
-    if (clash.rowCount) {
-      const list2 = clash.rows.map((r) => `${r.product_id} (pixel "${r.name}")`).join(", ");
-      throw conflict(`Produto j\xE1 vinculado a outro pixel: ${list2}. Remova de l\xE1 antes.`);
-    }
-  }
   await c.query("DELETE FROM pixel_products WHERE pixel_id = $1 AND NOT (product_id = ANY($2))", [pixelId, ids]);
   for (const pid of ids) {
     await c.query(
-      "INSERT INTO pixel_products(org_id, pixel_id, product_id) VALUES ($1, $2, $3) ON CONFLICT (org_id, product_id) DO NOTHING",
+      "INSERT INTO pixel_products(org_id, pixel_id, product_id) VALUES ($1, $2, $3) ON CONFLICT (org_id, pixel_id, product_id) DO NOTHING",
       [orgId, pixelId, pid]
     );
   }
@@ -96259,8 +96248,8 @@ async function rememberIdentity(c, orgId, i) {
   const u = i.utms ?? {};
   await c.query(
     `INSERT INTO visitor_identities(org_id, xid, fbp, fbc, client_ip, user_agent, country, email_hash, phone_hash, source_url,
-                                    utm_source, utm_medium, utm_campaign, utm_content, utm_term, utm_id, checkout_seen)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)
+                                    utm_source, utm_medium, utm_campaign, utm_content, utm_term, utm_id, checkout_seen, last_pixel_id)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)
      ON CONFLICT (org_id, xid) DO UPDATE SET
        fbp = COALESCE(EXCLUDED.fbp, visitor_identities.fbp),
        fbc = COALESCE(EXCLUDED.fbc, visitor_identities.fbc),
@@ -96277,6 +96266,7 @@ async function rememberIdentity(c, orgId, i) {
        utm_term = COALESCE(EXCLUDED.utm_term, visitor_identities.utm_term),
        utm_id = COALESCE(EXCLUDED.utm_id, visitor_identities.utm_id),
        checkout_seen = visitor_identities.checkout_seen OR EXCLUDED.checkout_seen,
+       last_pixel_id = COALESCE(EXCLUDED.last_pixel_id, visitor_identities.last_pixel_id),
        updated_at = now()`,
     [
       orgId,
@@ -96290,13 +96280,14 @@ async function rememberIdentity(c, orgId, i) {
       phoneLookupHash(i.phone),
       clip(i.sourceUrl, 1e3),
       ...UTM_KEYS.map((k) => clip(u[k], 255)),
-      !!i.checkoutSeen
+      !!i.checkoutSeen,
+      i.pixelId ?? null
     ]
   );
 }
 async function findIdentity(c, orgId, keys) {
   const cols = `xid, fbp, fbc, host(client_ip) AS client_ip, user_agent, country, source_url, email_hash,
-                utm_source, utm_medium, utm_campaign, utm_content, utm_term, utm_id`;
+                utm_source, utm_medium, utm_campaign, utm_content, utm_term, utm_id, last_pixel_id`;
   if (keys.xid) {
     const r = await c.query(
       `SELECT ${cols} FROM visitor_identities WHERE org_id = $1 AND xid = $2 AND updated_at > now() - interval '90 days'`,
@@ -96363,14 +96354,21 @@ async function loadPixel2(c, orgId, id) {
   const r = await c.query("SELECT id, meta_pixel_id, currency, active, capi_token_enc, send_refund_event, name FROM pixels WHERE id = $1 AND org_id = $2", [id, orgId]);
   return r.rows[0] ? { ...r.rows[0], currency: String(r.rows[0].currency).trim() } : null;
 }
-async function resolvePixel(c, orgId, productIds, defaultPixelId) {
+async function resolvePixel(c, orgId, productIds, defaultPixelId, buyer) {
   if (productIds.length) {
     const r = await c.query(
       `SELECT pp.pixel_id, array_position($2::text[], pp.product_id) AS pos FROM pixel_products pp
-        WHERE pp.org_id = $1 AND pp.product_id = ANY($2) ORDER BY pos LIMIT 1`,
+         JOIN pixels p ON p.id = pp.pixel_id
+        WHERE pp.org_id = $1 AND pp.product_id = ANY($2) ORDER BY pos, p.active DESC, p.created_at`,
       [orgId, productIds]
     );
-    if (r.rows[0]) return loadPixel2(c, orgId, r.rows[0].pixel_id);
+    const ids = [...new Set(r.rows.filter((x) => x.pos === r.rows[0]?.pos).map((x) => String(x.pixel_id)))];
+    if (ids.length > 1) {
+      const seen = buyer ? (await findIdentity(c, orgId, buyer))?.last_pixel_id : null;
+      const pick3 = seen && ids.includes(seen) && seen || defaultPixelId && ids.includes(defaultPixelId) && defaultPixelId || ids[0];
+      return loadPixel2(c, orgId, pick3);
+    }
+    if (ids[0]) return loadPixel2(c, orgId, ids[0]);
   }
   if (defaultPixelId) return loadPixel2(c, orgId, defaultPixelId);
   const only = await c.query("SELECT id FROM pixels WHERE org_id = $1 AND active ORDER BY created_at LIMIT 2", [orgId]);
@@ -96472,8 +96470,8 @@ async function applyPayment(ctx, c, integration, n, productIds, rb, ms) {
     await receipt(c, { ...rb, idemKey: null, outcome: "duplicate", reason: "webhook_already_processed", gatewayEvent: n.gatewayEvent, transactionId: n.transactionId, paymentId: dup.rows[0].payment_id, bodyEnc: null, ms: ms() });
     return { purchase: null, response: { duplicate: true, reason: "webhook already processed" } };
   }
-  const pixel = await resolvePixel(c, orgId, productIds, integration.default_pixel_id);
   const t = n.tracking;
+  const pixel = await resolvePixel(c, orgId, productIds, integration.default_pixel_id, { xid: t.externalId ?? n.customer.externalId, email: n.customer.email, phone: n.customer.phone });
   const identity = await findIdentity(c, orgId, { xid: t.externalId ?? n.customer.externalId, email: n.customer.email, phone: n.customer.phone });
   const utm = (k) => t[k] ?? identity?.[k] ?? null;
   await c.query(
@@ -96607,7 +96605,7 @@ async function buildPaymentEvent(c, orgId, n, eventName, eventId, amountMinor, c
 async function ingestServerEvent(ctx, integration, n, productIds, rb, ms) {
   const orgId = integration.org_id;
   return tx(ctx.db, async (c) => {
-    const pixel = await resolvePixel(c, orgId, productIds, integration.default_pixel_id);
+    const pixel = await resolvePixel(c, orgId, productIds, integration.default_pixel_id, { xid: n.tracking.externalId ?? n.customer.externalId, email: n.customer.email, phone: n.customer.phone });
     if (!pixel) {
       await receipt(c, { ...rb, outcome: "ignored", reason: "no_pixel_for_event", gatewayEvent: n.eventName, ms: ms() });
       return { httpStatus: 200, body: { success: true, queued: false, ignored: true, reason: "no pixel resolved", correlationId: rb.correlationId } };
@@ -96832,7 +96830,8 @@ function collectRoutes(app, ctx) {
             phone: str(body.phone, 40),
             sourceUrl: pageUrl,
             utms,
-            checkoutSeen: eventName === "InitiateCheckout" || eventName === "AddPaymentInfo"
+            checkoutSeen: eventName === "InitiateCheckout" || eventName === "AddPaymentInfo",
+            pixelId: pixel.id
           });
         }
         const queued = pixel.capi_token_enc ? await enqueueCapi(c, { orgId: pixel.org_id, pixelId: pixel.id, event, trackingEventId: te.rows[0].id }) !== null : false;
@@ -96870,7 +96869,7 @@ function collectRoutes(app, ctx) {
     const key = String(q.key ?? q.k ?? "").trim();
     const sql = `SELECT p.meta_pixel_id, p.public_key, p.currency FROM pixel_products pp JOIN pixels p ON p.id = pp.pixel_id
                   WHERE pp.product_id = $1 AND p.active`;
-    const r = key ? await ctx.db.query(`${sql} AND pp.org_id = (SELECT org_id FROM pixels WHERE public_key = $2)`, [productId, key]) : await ctx.db.query(`${sql} LIMIT 2`, [productId]);
+    const r = key ? await ctx.db.query(`${sql} AND pp.org_id = (SELECT org_id FROM pixels WHERE public_key = $2) ORDER BY (p.public_key = $2) DESC, p.created_at LIMIT 1`, [productId, key]) : await ctx.db.query(`${sql} LIMIT 2`, [productId]);
     if (r.rowCount !== 1) {
       if ((r.rowCount ?? 0) > 1) ctx.log.warn({ productId }, "pixel-config legado amb\xEDguo entre organiza\xE7\xF5es");
       return reply.code(404).send({ success: false, error: "No pixel for this product" });
