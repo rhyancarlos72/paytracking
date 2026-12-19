@@ -1,11 +1,12 @@
 import { useQuery } from '@tanstack/react-query';
 import clsx from 'clsx';
-import { AlertTriangle, ArrowDownRight, ArrowRight, ArrowUpRight, BarChart3, Briefcase, CalendarDays, CalendarRange, CheckCircle2, Timer, Info, Megaphone, PieChart as PieIcon, Radio, Receipt, RotateCcw, ShoppingCart, Target, TrendingUp, Trophy, Zap } from 'lucide-react';
+import { AlertTriangle, ArrowDownRight, ArrowRight, ArrowUpRight, BarChart3, Briefcase, CalendarDays, CalendarRange, CheckCircle2, Timer, Image as ImageIcon, Info, Megaphone, PieChart as PieIcon, Radio, Receipt, RotateCcw, ShoppingCart, Target, TrendingUp, Trophy, Zap } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import { Donut, HourlyBars, RevenueChart, Sparkline } from '../components/charts';
 import { PeriodPicker, usePeriod } from '../components/period';
 import { PageHeader } from '../components/shell';
+import { ProfitStoryModal } from '../components/profit-story';
 import { Avatar, Badge, Button, Callout, Card, ErrorState, ProgressRing, Select, Skeleton, STATUS_TONE, useCountUp } from '../components/ui';
 import { get, qs } from '../lib/api';
 import { delta, int, minorToNumber, money, pct, PROVIDER_LABEL, ratio, relative, STATUS_LABEL } from '../lib/format';
@@ -232,6 +233,7 @@ const monthName = (ymd: string) => MONTHS[Number(ymd.slice(5, 7)) - 1] ?? '';
 
 /** Resultado da empresa: semana e mês correntes — faturamento, investimento em ads e lucro (independe dos filtros). */
 function BusinessResult({ cur }: { cur: string }) {
+  const [story, setStory] = useState(false);
   const q = useQuery<Business>({
     queryKey: ['business'],
     queryFn: ({ signal }) => get('/v1/reports/business', signal),
@@ -247,8 +249,12 @@ function BusinessResult({ cur }: { cur: string }) {
           <h2 id="biz-title" className="flex items-center gap-2 text-lg font-semibold"><Briefcase className="h-5 w-5 text-primary" aria-hidden />Resultado da empresa</h2>
           <p className="text-[13px] text-muted">Quanto entrou, quanto ficou com você depois das taxas e comissões, quanto foi para anúncios e o lucro — todas as origens e pixels.</p>
         </div>
-        <Link to="/configuracoes" className="text-xs font-medium text-muted hover:text-fg">Taxa estimada: {String(b.feeEstimatePct).replace('.', ',')}% · ajustar</Link>
+        <div className="flex flex-wrap items-center gap-3">
+          <Link to="/configuracoes" className="text-xs font-medium text-muted hover:text-fg">Taxa estimada: {String(b.feeEstimatePct).replace('.', ',')}% · ajustar</Link>
+          <Button size="sm" icon={<ImageIcon className="h-4 w-4" />} onClick={() => setStory(true)}>Story do mês</Button>
+        </div>
       </div>
+      <ProfitStoryModal open={story} onClose={() => setStory(false)} />
       <div className="grid gap-6 xl:grid-cols-3">
         <ResultCard title="Hoje" icon={<CalendarDays />} range={ddmm(b.day.since)} compareLabel="ontem (dia inteiro)"
           cur={cur} meta={b.metaConnected} t={b.day.current} prev={b.day.previous} series={b.day.series} feePct={b.feeEstimatePct} />

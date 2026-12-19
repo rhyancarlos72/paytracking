@@ -274,6 +274,36 @@ describe('resultado da empresa (semana e mês)', () => {
   });
 });
 
+describe('resumo mês a mês (story)', () => {
+  it('um item por mês, mês corrente parcial, média só com meses fechados', async () => {
+    await seedRates();
+    const acc = await newAccount(env);
+    await env.db.query(`INSERT INTO meta_connections(org_id, access_token_enc, selected_ad_account_id, ad_account_currency, status) VALUES ($1, $2, 'act_7', 'BRL', 'active')`, [acc.orgId, env.ctx.box.encrypt('TOK')]);
+    await newPixel(acc.client);
+    const ck = await newIntegration(acc.client, 'checkout');
+    await checkout(ck.token, { event: 'paid', transaction_id: 'M-1', value: 100 });
+    await checkout(ck.token, { event: 'paid', transaction_id: 'M-2', value: 400 });
+    // M-2 vai para o mês passado (dia 10)
+    const monthStart = today().slice(0, 8) + '01';
+    const lastMonth10 = new Date(`${monthStart}T15:00:00Z`); lastMonth10.setUTCMonth(lastMonth10.getUTCMonth() - 1); lastMonth10.setUTCDate(10);
+    await env.db.query(`UPDATE payments SET approved_at = $2, created_at = $2 WHERE org_id = $1 AND amount_minor = 40000`, [acc.orgId, lastMonth10]);
+    const lm = lastMonth10.toISOString().slice(0, 10);
+    env.fake.on(/act_7\/insights/, () => json(200, { data: [
+      { date_start: today(), spend: '30.00', impressions: '1', clicks: '1', inline_link_clicks: '1' },
+      { date_start: lm, spend: '150.00', impressions: '1', clicks: '1', inline_link_clicks: '1' },
+    ] }));
+    const r = (await acc.client.get('/v1/reports/monthly?months=3')).data;
+    expect(r.months.map((m: any) => m.partial)).toEqual([false, false, true]);
+    expect(r.months[2]).toMatchObject({ month: today().slice(0, 7), sales: 1, revenueMinor: '10000', spendMinor: '3000', profitMinor: '7000' });
+    expect(r.months[1]).toMatchObject({ month: lm.slice(0, 7), sales: 1, revenueMinor: '40000', spendMinor: '15000', profitMinor: '25000' });
+    expect(r.closedMonths).toBe(1);
+    expect(r.avgProfitMinor).toBe('25000');
+    expect(r.avgRevenueMinor).toBe('40000');
+    const other = await newAccount(env);
+    expect((await other.client.get('/v1/reports/monthly')).data.months.every((m: any) => m.sales === 0)).toBe(true);
+  });
+});
+
 describe('primeiros passos do cliente novo', () => {
   it('cada passo acende quando realmente acontece (pixel, primeira visita, primeiro webhook, Meta)', async () => {
     const acc = await newAccount(env);

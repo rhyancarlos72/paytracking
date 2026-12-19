@@ -296,3 +296,50 @@ export async function dashboard(ctx: Ctx, org: OrgSummary, q: { preset: PeriodPr
     openAlerts: alerts.rows[0]?.n ?? 0,
   };
 }
+
+/**
+ * Resumo mês a mês (story de faturamento/lucro): os últimos `months` meses (o corrente vai até hoje, parcial).
+ * Mesmas definições do businessSummary: faturamento aprovado, líquido (gateway ou bruto − taxa estimada),
+ * gasto da conta de anúncios conectada e lucro = líquido − gasto. Médias usam só os meses fechados com venda.
+ */
+export async function monthlySummary(ctx: Ctx, org: OrgSummary, months = 6) {
+  const n = Math.min(Math.max(Math.trunc(months) || 6, 2), 13);
+  const today = localDate(ctx.now(), org.timezone);
+  const starts: string[] = [today.slice(0, 8) + '01'];
+  while (starts.length < n) starts.unshift(addDays(starts[0]!, -1).slice(0, 8) + '01');
+  const since = starts[0]!;
+  const w = reportWindow('custom', org.timezone, { now: ctx.now(), since, until: today });
+  const meta = await accountDaily(ctx, org.id, since, today).catch(() => null);
+  const fx = await FxTable.loadFor(ctx, [org.reporting_currency, ...(await currenciesInUse(ctx, org.id)), meta?.currency ?? ''], since, today);
+  const sales = await salesBuckets(ctx, org, w, {}, fx, 'approved_at', `status = 'approved'`);
+  const spendByDay = new Map<string, bigint>();
+  for (const d of meta?.days ?? []) {
+    const c = fx.convert(metaMoneyToMinor(d.spend, meta!.currency), meta!.currency, org.reporting_currency, d.date);
+    if (c.converted) spendByDay.set(d.date, c.amountMinor);
+  }
+  const rows = starts.map((start, i) => {
+    const partial = i === starts.length - 1;
+    const end = partial ? today : addDays(starts[i + 1]!, -1);
+    let count = 0; let revenue = 0n; let net = 0n; let spend = 0n;
+    for (const day of eachDay(start, end)) {
+      const b = sales.byDay.get(day);
+      if (b) { count += b.count; revenue += b.amountMinor; net += b.netMinor; }
+      spend += spendByDay.get(day) ?? 0n;
+    }
+    return {
+      month: start.slice(0, 7), since: start, until: end, partial, days: diffDays(start, end) + 1,
+      sales: count, revenueMinor: revenue, netMinor: net, spendMinor: meta ? spend : null,
+      profitMinor: meta ? net - spend : null, roas: meta && spend > 0n ? Number(revenue) / Number(spend) : null,
+    };
+  });
+  const closed = rows.filter((r) => !r.partial && r.sales > 0);
+  const avg = (pick: (r: (typeof rows)[number]) => bigint | null) => {
+    const v = closed.map(pick).filter((x): x is bigint => x !== null);
+    return v.length ? v.reduce((a, b) => a + b, 0n) / BigInt(v.length) : null;
+  };
+  return {
+    currency: org.reporting_currency, orgName: org.name, metaConnected: !!meta, feeEstimatePct: (org.fee_estimate_bp ?? 0) / 100,
+    months: rows, closedMonths: closed.length,
+    avgRevenueMinor: avg((r) => r.revenueMinor), avgProfitMinor: avg((r) => r.profitMinor), avgSpendMinor: avg((r) => r.spendMinor),
+  };
+}
