@@ -101,17 +101,29 @@ async function loadPixel(c: { query: PoolClient['query'] }, orgId: string, id: s
   return r.rows[0] ? { ...r.rows[0], currency: String(r.rows[0].currency).trim() } : null;
 }
 
-/** Roteamento: produto cadastrado no pixel (mesma org) → pixel padrão da integração → pixel único ativo. */
+/**
+ * Roteamento: produto cadastrado no pixel (mesma org) → pixel padrão da integração → pixel único ativo.
+ * Produto em VÁRIOS pixels: vai para o pixel da página que o comprador visitou (identidade); sem essa
+ * pista, para o pixel padrão da integração (se for um deles) e, por fim, o primeiro cadastrado.
+ */
 export async function resolvePixel(
   c: { query: PoolClient['query'] }, orgId: string, productIds: string[], defaultPixelId: string | null,
+  buyer?: { xid?: string | null; email?: string | null; phone?: string | null },
 ): Promise<Pixel | null> {
   if (productIds.length) {
     const r = await c.query(
       `SELECT pp.pixel_id, array_position($2::text[], pp.product_id) AS pos FROM pixel_products pp
-        WHERE pp.org_id = $1 AND pp.product_id = ANY($2) ORDER BY pos LIMIT 1`,
+         JOIN pixels p ON p.id = pp.pixel_id
+        WHERE pp.org_id = $1 AND pp.product_id = ANY($2) ORDER BY pos, p.active DESC, p.created_at`,
       [orgId, productIds],
     );
-    if (r.rows[0]) return loadPixel(c, orgId, r.rows[0].pixel_id);
+    const ids = [...new Set(r.rows.filter((x) => x.pos === r.rows[0]?.pos).map((x) => String(x.pixel_id)))];
+    if (ids.length > 1) {
+      const seen = buyer ? (await findIdentity(c, orgId, buyer))?.last_pixel_id : null;
+      const pick = (seen && ids.includes(seen) && seen) || (defaultPixelId && ids.includes(defaultPixelId) && defaultPixelId) || ids[0]!;
+      return loadPixel(c, orgId, pick);
+    }
+    if (ids[0]) return loadPixel(c, orgId, ids[0]);
   }
   if (defaultPixelId) return loadPixel(c, orgId, defaultPixelId);
   const only = await c.query('SELECT id FROM pixels WHERE org_id = $1 AND active ORDER BY created_at LIMIT 2', [orgId]);
@@ -236,8 +248,8 @@ async function applyPayment(
     return { purchase: null, response: { duplicate: true, reason: 'webhook already processed' } };
   }
 
-  const pixel = await resolvePixel(c, orgId, productIds, integration.default_pixel_id);
   const t = n.tracking;
+  const pixel = await resolvePixel(c, orgId, productIds, integration.default_pixel_id, { xid: t.externalId ?? n.customer.externalId, email: n.customer.email, phone: n.customer.phone });
   // UTMs da venda: as que vieram no webhook e, na falta, as do visitante (ponte de identidade:
   // external_id levado no xcod/sck, ou e-mail/telefone). Hotmart só devolve xcod/sck/src.
   const identity = await findIdentity(c, orgId, { xid: t.externalId ?? n.customer.externalId, email: n.customer.email, phone: n.customer.phone });
@@ -380,7 +392,7 @@ async function ingestServerEvent(
 ): Promise<IngestResult> {
   const orgId = integration.org_id;
   return tx(ctx.db, async (c) => {
-    const pixel = await resolvePixel(c, orgId, productIds, integration.default_pixel_id);
+    const pixel = await resolvePixel(c, orgId, productIds, integration.default_pixel_id, { xid: n.tracking.externalId ?? n.customer.externalId, email: n.customer.email, phone: n.customer.phone });
     if (!pixel) {
       await receipt(c, { ...rb, outcome: 'ignored', reason: 'no_pixel_for_event', gatewayEvent: n.eventName, ms: ms() });
       return { httpStatus: 200, body: { success: true, queued: false, ignored: true, reason: 'no pixel resolved', correlationId: rb.correlationId } };

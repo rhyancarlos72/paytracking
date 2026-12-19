@@ -209,14 +209,10 @@ export async function importLegacy(db: Pool, box: SecretBox, src: LegacySource, 
 
       for (const prod of splitProductIds(p.product_ids)) {
         const r = await c.query(
-          `INSERT INTO pixel_products(org_id, pixel_id, product_id) VALUES ($1, $2, $3) ON CONFLICT (org_id, product_id) DO NOTHING`,
+          `INSERT INTO pixel_products(org_id, pixel_id, product_id) VALUES ($1, $2, $3) ON CONFLICT (org_id, pixel_id, product_id) DO NOTHING`,
           [owner.orgId, pixelId, prod],
         );
-        if (r.rowCount) report.products++;
-        else {
-          const other = await c.query(`SELECT 1 FROM pixel_products WHERE org_id = $1 AND product_id = $2 AND pixel_id <> $3`, [owner.orgId, prod, pixelId]);
-          if (other.rowCount) w.push(`produto "${prod}" estava em mais de um pixel no legado; ficou no primeiro importado (projeto #${p.id} não recebeu).`);
-        }
+        if (r.rowCount) report.products++; // o mesmo produto pode ficar em mais de um pixel
       }
 
       // token de integração do projeto: vale para /api/webhook.php (checkout) e para

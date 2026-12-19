@@ -168,7 +168,7 @@ export function collectRoutes(app: FastifyInstance, ctx: Ctx) {
           await rememberIdentity(c, pixel.org_id, {
             xid, fbp: str(body.fbp, 255), fbc: str(body.fbc, 255), ip: req.ip, userAgent: ua, country: countryHeader ?? null,
             email: str(body.email, 190), phone: str(body.phone, 40), sourceUrl: pageUrl, utms,
-            checkoutSeen: eventName === 'InitiateCheckout' || eventName === 'AddPaymentInfo',
+            checkoutSeen: eventName === 'InitiateCheckout' || eventName === 'AddPaymentInfo', pixelId: pixel.id,
           });
         }
         const queued = pixel.capi_token_enc
@@ -214,8 +214,9 @@ export function collectRoutes(app: FastifyInstance, ctx: Ctx) {
     const key = String(q.key ?? q.k ?? '').trim();
     const sql = `SELECT p.meta_pixel_id, p.public_key, p.currency FROM pixel_products pp JOIN pixels p ON p.id = pp.pixel_id
                   WHERE pp.product_id = $1 AND p.active`;
+    // com chave: produto em vários pixels da organização → prefere o pixel da própria chave
     const r = key
-      ? await ctx.db.query(`${sql} AND pp.org_id = (SELECT org_id FROM pixels WHERE public_key = $2)`, [productId, key])
+      ? await ctx.db.query(`${sql} AND pp.org_id = (SELECT org_id FROM pixels WHERE public_key = $2) ORDER BY (p.public_key = $2) DESC, p.created_at LIMIT 1`, [productId, key])
       : await ctx.db.query(`${sql} LIMIT 2`, [productId]);
     if (r.rowCount !== 1) {
       if ((r.rowCount ?? 0) > 1) ctx.log.warn({ productId }, 'pixel-config legado ambíguo entre organizações');

@@ -36,6 +36,8 @@ export interface IdentityInput {
   sourceUrl?: string | null;
   utms?: Record<string, string | null | undefined>;
   checkoutSeen?: boolean;
+  /** pixel (PayTracking) da página onde o visitante foi visto por último */
+  pixelId?: string | null;
 }
 
 const clip = (v: unknown, n: number) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, n) : null);
@@ -46,8 +48,8 @@ export async function rememberIdentity(c: Q, orgId: string, i: IdentityInput): P
   const u = i.utms ?? {};
   await c.query(
     `INSERT INTO visitor_identities(org_id, xid, fbp, fbc, client_ip, user_agent, country, email_hash, phone_hash, source_url,
-                                    utm_source, utm_medium, utm_campaign, utm_content, utm_term, utm_id, checkout_seen)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)
+                                    utm_source, utm_medium, utm_campaign, utm_content, utm_term, utm_id, checkout_seen, last_pixel_id)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)
      ON CONFLICT (org_id, xid) DO UPDATE SET
        fbp = COALESCE(EXCLUDED.fbp, visitor_identities.fbp),
        fbc = COALESCE(EXCLUDED.fbc, visitor_identities.fbc),
@@ -64,11 +66,12 @@ export async function rememberIdentity(c: Q, orgId: string, i: IdentityInput): P
        utm_term = COALESCE(EXCLUDED.utm_term, visitor_identities.utm_term),
        utm_id = COALESCE(EXCLUDED.utm_id, visitor_identities.utm_id),
        checkout_seen = visitor_identities.checkout_seen OR EXCLUDED.checkout_seen,
+       last_pixel_id = COALESCE(EXCLUDED.last_pixel_id, visitor_identities.last_pixel_id),
        updated_at = now()`,
     [
       orgId, xid, clip(i.fbp, 255), clip(i.fbc, 255), isPublicIp(i.ip) ? i.ip : null, clip(i.userAgent, 512),
       clip(i.country, 2)?.toUpperCase() ?? null, emailLookupHash(i.email), phoneLookupHash(i.phone), clip(i.sourceUrl, 1000),
-      ...UTM_KEYS.map((k) => clip(u[k], 255)), !!i.checkoutSeen,
+      ...UTM_KEYS.map((k) => clip(u[k], 255)), !!i.checkoutSeen, i.pixelId ?? null,
     ],
   );
 }
@@ -85,13 +88,14 @@ export interface Identity {
   source_url: string | null;
   utm_source: string | null; utm_medium: string | null; utm_campaign: string | null;
   utm_content: string | null; utm_term: string | null; utm_id: string | null;
+  last_pixel_id?: string | null;
 }
 
 export async function findIdentity(
   c: Q, orgId: string, keys: { xid?: string | null; email?: string | null; phone?: string | null },
 ): Promise<Identity | null> {
   const cols = `xid, fbp, fbc, host(client_ip) AS client_ip, user_agent, country, source_url, email_hash,
-                utm_source, utm_medium, utm_campaign, utm_content, utm_term, utm_id`;
+                utm_source, utm_medium, utm_campaign, utm_content, utm_term, utm_id, last_pixel_id`;
   if (keys.xid) {
     const r = await c.query(
       `SELECT ${cols} FROM visitor_identities WHERE org_id = $1 AND xid = $2 AND updated_at > now() - interval '90 days'`,

@@ -143,7 +143,7 @@ function PixelForm({ pixel, onClose, onSaved }: { pixel: Pixel | null; onClose: 
         <Field label="Moeda dos eventos" htmlFor="cur" hint="Usada quando o gateway não informa a moeda."><Select id="cur" {...f.register('currency')}>{CURRENCIES.map((c) => <option key={c}>{c}</option>)}</Select></Field>
         <Field label="País de venda" htmlFor="cty"><Select id="cty" {...f.register('country')}>{COUNTRIES.map((c) => <option key={c}>{c}</option>)}</Select></Field>
         <div className="sm:col-span-2">
-          <Field label="IDs de produto deste pixel" htmlFor="prod" hint="Separados por vírgula. Vendas desses produtos são enviadas a este pixel. Um produto pertence a um único pixel.">
+          <Field label="IDs de produto deste pixel" htmlFor="prod" hint="Separados por vírgula. Vendas desses produtos são enviadas a este pixel. O mesmo produto pode estar em mais de um pixel: a venda vai para o pixel da página que o comprador visitou.">
             <Input id="prod" {...f.register('productIds')} placeholder="9452226, 1234567" />
           </Field>
         </div>

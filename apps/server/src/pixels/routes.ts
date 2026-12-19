@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { tx } from '@pt/db';
 import type { Ctx } from '../context.js';
 import { publicKey } from '../lib/crypto.js';
-import { badRequest, conflict, notFound } from '../lib/errors.js';
+import { badRequest, notFound } from '../lib/errors.js';
 import { parse, requireRole } from '../lib/http.js';
 import { audit } from '../orgs/routes.js';
 
@@ -99,21 +99,11 @@ async function loadPixel(ctx: Ctx, orgId: string, id: string): Promise<PixelRow>
 }
 
 async function setProducts(c: { query: Ctx['db']['query'] }, orgId: string, pixelId: string, ids: string[]) {
-  if (ids.length) {
-    const clash = await c.query(
-      `SELECT pp.product_id, p.name FROM pixel_products pp JOIN pixels p ON p.id = pp.pixel_id
-        WHERE pp.org_id = $1 AND pp.pixel_id <> $2 AND pp.product_id = ANY($3)`,
-      [orgId, pixelId, ids],
-    );
-    if (clash.rowCount) {
-      const list = clash.rows.map((r: any) => `${r.product_id} (pixel "${r.name}")`).join(', ');
-      throw conflict(`Produto já vinculado a outro pixel: ${list}. Remova de lá antes.`);
-    }
-  }
+  // o mesmo produto pode estar em vários pixels: a venda vai para o pixel da página que o comprador visitou
   await c.query('DELETE FROM pixel_products WHERE pixel_id = $1 AND NOT (product_id = ANY($2))', [pixelId, ids]);
   for (const pid of ids) {
     await c.query(
-      'INSERT INTO pixel_products(org_id, pixel_id, product_id) VALUES ($1, $2, $3) ON CONFLICT (org_id, product_id) DO NOTHING',
+      'INSERT INTO pixel_products(org_id, pixel_id, product_id) VALUES ($1, $2, $3) ON CONFLICT (org_id, pixel_id, product_id) DO NOTHING',
       [orgId, pixelId, pid],
     );
   }

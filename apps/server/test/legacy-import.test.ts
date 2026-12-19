@@ -55,7 +55,7 @@ describe('importação do legado (MySQL → Postgres)', () => {
     expect(r).toMatchObject({ users: 1, orgs: 1, pixels: 2, sales: 2, metaConnections: 1, pushSubscriptions: 1 });
     expect(r.warnings.some((w) => w.includes('#8'))).toBe(true); // hash inválido → ignorado, com aviso
     expect(r.warnings.some((w) => w.includes('#13'))).toBe(true); // projeto sem dono importado
-    expect(r.warnings.some((w) => w.includes('"777"'))).toBe(true); // produto em dois pixels
+    expect(r.warnings.some((w) => w.includes('"777"'))).toBe(false); // produto em dois pixels: agora permitido, sem aviso
 
     const px = await env.db.query(`SELECT capi_token_enc, public_key, ic_rule_type FROM pixels WHERE legacy_project_id = 11`);
     expect(px.rows[0].public_key).toBe('pk_legado_0001'); // snippets instalados continuam funcionando
