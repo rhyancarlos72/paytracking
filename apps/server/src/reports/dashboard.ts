@@ -333,7 +333,8 @@ export async function monthlySummary(ctx: Ctx, org: OrgSummary, months = 6) {
     for (const day of eachDay(start, end)) {
       const b = sales.byDay.get(day);
       if (b) { count += b.count; revenue += b.amountMinor; net += b.netMinor; }
-      spend += spendByDay.get(day) ?? 0n;
+      // no mês em que o rastreio começou, o gasto só conta a partir da 1ª venda rastreada (antes as vendas não eram registradas aqui)
+      if (!firstSale || day >= firstSale) spend += spendByDay.get(day) ?? 0n;
     }
     return {
       month: start.slice(0, 7), since: start, until: end, partial, tracking, days: diffDays(start, end) + 1,
