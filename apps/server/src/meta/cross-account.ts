@@ -17,7 +17,29 @@ export type CopyType = 'campaign' | 'adset' | 'ad';
 export interface CopyResult {
   newId: string; campaignId: string; adsets: number; ads: number; failed: number;
   firstError: string | null; warnings: string[]; targetAccountId: string;
+  /** Preenchido quando as contas têm moedas diferentes e os valores foram convertidos. */
+  fx?: { from: string; to: string; rate: string; rateDate: string; examples: Array<{ from: string; to: string }> };
 }
+
+/**
+ * Moedas em que a Meta guarda orçamentos SEM centavos (offset 1); as demais usam centavos (offset 100).
+ * https://developers.facebook.com/docs/marketing-api/currencies
+ */
+const META_NO_CENTS = new Set(['CLP', 'COP', 'CRC', 'HUF', 'ISK', 'IDR', 'JPY', 'KRW', 'PYG', 'TWD', 'VND']);
+export const metaOffset = (cur: string) => (META_NO_CENTS.has(cur.toUpperCase()) ? 1 : 100);
+
+/**
+ * Converte um valor da Meta (orçamento, limite, lance) da moeda de origem para a de destino.
+ * rate = quanto 1 unidade de `from` vale em `to`. Arredonda para o centavo (ou unidade) mais próximo,
+ * nunca abaixo de 1.
+ */
+export function convertMetaMoney(units: string | number, from: string, to: string, rate: string): string {
+  const major = Number(units) / metaOffset(from);
+  const out = Math.round(major * Number(rate) * metaOffset(to));
+  return String(Math.max(1, out));
+}
+
+export interface MoneyConverter { from: string; to: string; rate: string; rateDate: string }
 
 const CAMPAIGN_FIELDS = 'name,objective,buying_type,special_ad_categories,special_ad_category_country,bid_strategy,daily_budget,lifetime_budget,spend_cap,status,account_id';
 const ADSET_FIELDS = 'name,campaign_id,optimization_goal,billing_event,bid_strategy,bid_amount,bid_constraints,daily_budget,lifetime_budget,targeting,promoted_object,attribution_spec,destination_type,end_time,pacing_type,is_dynamic_creative,dsa_beneficiary,dsa_payor,status,effective_status';
@@ -41,8 +63,18 @@ export class CrossAccountCopier {
   private readonly videos = new Map<string, string>();
   private readonly out: CopyResult;
 
-  constructor(private readonly c: MetaClient, private readonly target: string, private readonly sourceAccount: string, private readonly topStatus: 'ACTIVE' | 'PAUSED', private readonly pollMs = 5000) {
+  constructor(private readonly c: MetaClient, private readonly target: string, private readonly sourceAccount: string, private readonly topStatus: 'ACTIVE' | 'PAUSED', private readonly pollMs = 5000, private readonly fx: MoneyConverter | null = null) {
     this.out = { newId: '', campaignId: '', adsets: 0, ads: 0, failed: 0, firstError: null, warnings: [], targetAccountId: target };
+    if (fx) this.out.fx = { ...fx, examples: [] };
+  }
+
+  /** Valor em dinheiro da Meta na moeda da conta de destino (convertido pela cotação do dia, se preciso). */
+  private money(v: unknown): string {
+    if (!this.fx) return String(v);
+    const out = convertMetaMoney(String(v), this.fx.from, this.fx.to, this.fx.rate);
+    const ex = this.out.fx!.examples;
+    if (ex.length < 3) ex.push({ from: (Number(v) / metaOffset(this.fx.from)).toFixed(metaOffset(this.fx.from) === 1 ? 0 : 2), to: (Number(out) / metaOffset(this.fx.to)).toFixed(metaOffset(this.fx.to) === 1 ? 0 : 2) });
+    return out;
   }
 
   private act() { return `/act_${this.target}`; }
@@ -90,11 +122,11 @@ export class CrossAccountCopier {
     if (camp.buying_type) p.buying_type = String(camp.buying_type);
     if (Array.isArray(camp.special_ad_category_country) && camp.special_ad_category_country.length) p.special_ad_category_country = json(camp.special_ad_category_country);
     const cbo = !!(camp.daily_budget || camp.lifetime_budget);
-    if (camp.daily_budget) p.daily_budget = String(camp.daily_budget);
-    if (camp.lifetime_budget) p.lifetime_budget = String(camp.lifetime_budget);
+    if (camp.daily_budget) p.daily_budget = this.money(camp.daily_budget);
+    if (camp.lifetime_budget) p.lifetime_budget = this.money(camp.lifetime_budget);
     if (cbo && camp.bid_strategy) p.bid_strategy = String(camp.bid_strategy);
     if (!cbo) p.is_adset_budget_sharing_enabled = 'false'; // exigido pela Meta quando o orçamento fica nos conjuntos
-    if (camp.spend_cap) p.spend_cap = String(camp.spend_cap);
+    if (camp.spend_cap) p.spend_cap = this.money(camp.spend_cap);
     const r = await this.c.post(`${this.act()}/campaigns`, p);
     const nid = String(r?.id ?? '');
     if (!nid) throw new MetaApiError('A Meta não devolveu o ID da campanha criada.', null, 0);
@@ -124,11 +156,11 @@ export class CrossAccountCopier {
       if (s[k] != null) p[k] = Array.isArray(s[k]) ? json(s[k]) : String(s[k]);
     }
     if (!cbo) {
-      if (s.daily_budget) p.daily_budget = String(s.daily_budget);
-      if (s.lifetime_budget) p.lifetime_budget = String(s.lifetime_budget);
+      if (s.daily_budget) p.daily_budget = this.money(s.daily_budget);
+      if (s.lifetime_budget) p.lifetime_budget = this.money(s.lifetime_budget);
       if (s.bid_strategy) p.bid_strategy = String(s.bid_strategy);
     }
-    if (s.bid_amount) p.bid_amount = String(s.bid_amount);
+    if (s.bid_amount) p.bid_amount = this.money(s.bid_amount);
     if (s.bid_constraints) p.bid_constraints = json(s.bid_constraints);
     if (s.promoted_object) p.promoted_object = json(s.promoted_object);
     if (Array.isArray(s.attribution_spec) && s.attribution_spec.length) p.attribution_spec = json(s.attribution_spec);

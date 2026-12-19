@@ -31,6 +31,10 @@ export function CopyToAccountModal({ open, onClose, ids, level, names, onDone }:
   const options = (accounts.data?.accounts ?? []).filter((a) => a.id !== source);
   const chosen = options.find((a) => a.id === target);
   const currencyMismatch = !!(chosen && sourceAcc && chosen.currency !== sourceAcc.currency);
+  const fxRate = useQuery<{ rate: string; date: string } | null>({
+    queryKey: ['fx-quote', sourceAcc?.currency, chosen?.currency], enabled: open && currencyMismatch,
+    queryFn: () => get(`/v1/fx/quote?from=${sourceAcc!.currency}&to=${chosen!.currency}`), staleTime: 10 * 60_000,
+  });
   const inactive = !!(chosen && chosen.status !== 1);
   const [one, many] = LABEL[level];
   const noun = ids.length === 1 ? one : many;
@@ -41,12 +45,14 @@ export function CopyToAccountModal({ open, onClose, ids, level, names, onDone }:
     let ok = 0, adsets = 0, ads = 0, failed = 0;
     const errors: string[] = [];
     const warnings = new Set<string>();
+    let fx: { from: string; to: string; rate: string; examples: Array<{ from: string; to: string }> } | null = null;
     for (const id of ids) {
       try {
         const d: any = await post(`/v1/meta/entities/${id}/copy-to-account`, { type: level, accountId: chosen.id, status });
         ok++; adsets += d?.adsets ?? 0; ads += d?.ads ?? 0; failed += d?.failed ?? 0;
         if (d?.failed && d?.firstError) errors.push(d.firstError);
         for (const w of d?.warnings ?? []) warnings.add(w);
+        if (d?.fx && !fx?.examples.length) fx = d.fx;
       } catch (e) {
         errors.push(`${names?.[id] ?? id}: ${e instanceof Error ? e.message : 'erro'}`);
       }
@@ -57,7 +63,7 @@ export function CopyToAccountModal({ open, onClose, ids, level, names, onDone }:
     if (ok) {
       const parts = [level !== 'ad' && adsets ? `${adsets} conjunto(s)` : '', level !== 'ad' && ads ? `${ads} anúncio(s)` : ''].filter(Boolean).join(' e ');
       toast.ok(`${ok} ${ok === 1 ? one : many} copiad${level === 'campaign' ? 'a' : 'o'}${ok === 1 ? '' : 's'} para ${chosen.name}`,
-        `${parts ? `Com ${parts}. ` : ''}${status === 'PAUSED' ? 'Criad' + (level === 'campaign' ? 'a' : 'o') + (ok === 1 ? '' : 's') + ' pausad' + (level === 'campaign' ? 'a' : 'o') + (ok === 1 ? '' : 's') + ': revise e ative no Gerenciador da outra conta.' : 'Já ativ' + (level === 'campaign' ? 'a' : 'o') + (ok === 1 ? '' : 's') + ' na outra conta.'}`);
+        `${parts ? `Com ${parts}. ` : ''}${status === 'PAUSED' ? 'Criad' + (level === 'campaign' ? 'a' : 'o') + (ok === 1 ? '' : 's') + ' pausad' + (level === 'campaign' ? 'a' : 'o') + (ok === 1 ? '' : 's') + ': revise e ative no Gerenciador da outra conta.' : 'Já ativ' + (level === 'campaign' ? 'a' : 'o') + (ok === 1 ? '' : 's') + ' na outra conta.'}${fx ? ` ${fxLine(fx)}` : ''}`);
     }
     if (warnings.size) toast.err(new Error([...warnings].slice(0, 2).join(' · ')), 'Atenção');
     if (failed) toast.err(new Error(errors[0] ?? 'A Meta recusou parte dos itens.'), `${failed} item(ns) não foram copiados`);
@@ -71,7 +77,7 @@ export function CopyToAccountModal({ open, onClose, ids, level, names, onDone }:
       description={`${ids.length} ${noun} ${ids.length === 1 ? 'será recriad' + (level === 'campaign' ? 'a' : 'o') : 'serão recriad' + (level === 'campaign' ? 'as' : 'os')} na conta escolhida, com ${level === 'campaign' ? 'os mesmos conjuntos e anúncios' : level === 'adset' ? 'os mesmos anúncios' : 'o mesmo criativo'}. A original continua como está.`}
       footer={<>
         <Button onClick={onClose} disabled={busy}>Cancelar</Button>
-        <Button variant="primary" icon={<Send className="h-4 w-4" />} loading={busy} disabled={!chosen || currencyMismatch || inactive || busy} onClick={() => { void run(); }}>
+        <Button variant="primary" icon={<Send className="h-4 w-4" />} loading={busy} disabled={!chosen || inactive || busy} onClick={() => { void run(); }}>
           {progress ? `Copiando ${Math.min(progress.done + 1, progress.total)} de ${progress.total}…` : `Copiar ${ids.length > 1 ? `as ${ids.length}` : ''}`.trim()}
         </Button>
       </>}>
@@ -94,7 +100,13 @@ export function CopyToAccountModal({ open, onClose, ids, level, names, onDone }:
           </label>
         )}
 
-        {currencyMismatch && <Callout tone="err" title="Moedas diferentes">A conta de origem usa {sourceAcc?.currency} e a de destino {chosen?.currency}. Os orçamentos ficariam errados, então a cópia é bloqueada.</Callout>}
+        {currencyMismatch && sourceAcc && chosen && (
+          <Callout tone="info" title={`Orçamentos convertidos de ${sourceAcc.currency} para ${chosen.currency}`}>
+            Orçamentos, limite de gasto e lances vão pela cotação do dia.
+            {fxRate.data?.rate ? <> Exemplo: {fmt(10, sourceAcc.currency)} → <b>{fmt(10 * Number(fxRate.data.rate), chosen.currency)}</b> (1 {sourceAcc.currency} = {Number(fxRate.data.rate).toLocaleString('pt-BR', { maximumFractionDigits: 4 })} {chosen.currency}).</> : null}
+            {' '}Se o valor convertido ficar abaixo do mínimo da Meta na moeda de destino, a Meta recusa e avisamos.
+          </Callout>
+        )}
         {inactive && <Callout tone="err" title="Conta de destino não está ativa">Ela está desativada ou com pagamento pendente na Meta. Resolva no Gerenciador antes de copiar.</Callout>}
 
         <div>
@@ -114,3 +126,11 @@ export function CopyToAccountModal({ open, onClose, ids, level, names, onDone }:
     </Modal>
   );
 }
+
+const fmt = (v: number, cur: string) => {
+  try { return new Intl.NumberFormat('pt-BR', { style: 'currency', currency: cur }).format(v); } catch { return `${v.toFixed(2)} ${cur}`; }
+};
+const fxLine = (fx: { from: string; to: string; rate: string; examples: Array<{ from: string; to: string }> }) => {
+  const ex = fx.examples[0];
+  return `Orçamentos convertidos de ${fx.from} para ${fx.to}${ex ? ` (ex.: ${fmt(Number(ex.from), fx.from)} → ${fmt(Number(ex.to), fx.to)})` : ''}.`;
+};

@@ -1,4 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { localDate } from '@pt/domain';
+import { convertMetaMoney } from '../src/meta/cross-account.js';
 import { json, newAccount, setup, type TestEnv } from './helpers.js';
 
 let env: TestEnv;
@@ -38,10 +40,10 @@ async function scenario(extra: (c: Call) => Response | null = () => null) {
       { id: '12020000007001', name: 'Vídeo 1', status: 'ACTIVE', effective_status: 'ACTIVE', creative: { id: 'c1', name: 'cr1', effective_object_story_id: '100_200', url_tags: 'utm_source=FB' } },
       { id: '12020000007002', name: 'Velho', status: 'PAUSED', effective_status: 'DELETED', creative: { id: 'c2' } },
     ] });
-    if (path === '/act_222/campaigns') return json(200, { id: `NC${++seq}` });
-    if (path === '/act_222/adsets') return JSON.parse(p.get('targeting')!).custom_audiences ? json(400, { error: { code: 100, message: 'Invalid custom audience' } }) : json(200, { id: `NS${++seq}` });
-    if (path === '/act_222/adcreatives') return json(200, { id: `NCR${++seq}` });
-    if (path === '/act_222/ads') return json(200, { id: `NA${++seq}` });
+    if (/^\/act_(222|333)\/campaigns$/.test(path)) return json(200, { id: `NC${++seq}` });
+    if (/^\/act_(222|333)\/adsets$/.test(path)) return JSON.parse(p.get('targeting')!).custom_audiences ? json(400, { error: { code: 100, message: 'Invalid custom audience' } }) : json(200, { id: `NS${++seq}` });
+    if (/^\/act_(222|333)\/adcreatives$/.test(path)) return json(200, { id: `NCR${++seq}` });
+    if (/^\/act_(222|333)\/ads$/.test(path)) return json(200, { id: `NA${++seq}` });
     return json(404, { error: { message: `não mockado ${method} ${path}` } });
   });
   return { acc, calls };
@@ -103,7 +105,6 @@ describe('copiar para outra conta de anúncios', () => {
     const go = (accountId: string) => acc.client.post('/v1/meta/entities/12020000009001/copy-to-account', { type: 'campaign', accountId });
     expect((await go('999')).data.error.message).toMatch(/não encontrada/);
     expect((await go('111')).data.error.message).toMatch(/mesma de origem/);
-    expect((await go('333')).data.error.message).toMatch(/USD/);
     expect((await go('444')).data.error.message).toMatch(/não está ativa/);
   });
 
@@ -112,5 +113,31 @@ describe('copiar para outra conta de anúncios', () => {
     const r = await acc.client.post('/v1/meta/entities/12020000009001/copy-to-account', { type: 'campaign', accountId: '222' });
     expect(r.status).toBe(502);
     expect(r.data.error.message).toMatch(/Compartilhe o pixel/);
+  });
+
+  it('moeda diferente (BRL → USD): orçamentos convertidos pela cotação do dia', async () => {
+    const day = localDate(env.ctx.now(), 'UTC');
+    for (const [q, r] of [['BRL', '6.25'], ['USD', '1.10']]) {
+      await env.db.query(`INSERT INTO fx_rates(rate_date, base, quote, rate, source) VALUES ($1, 'EUR', $2, $3, 'test') ON CONFLICT DO NOTHING`, [day, q, r]);
+    }
+    const rates = Object.fromEntries((await env.db.query(`SELECT quote, rate::text FROM fx_rates WHERE rate_date = $1 AND base = 'EUR' AND quote IN ('BRL','USD')`, [day])).rows.map((x: any) => [x.quote, Number(x.rate)]));
+    const rate = rates.USD / rates.BRL;
+    const { acc, calls } = await scenario();
+    const r = await acc.client.post('/v1/meta/entities/12020000009001/copy-to-account', { type: 'campaign', accountId: '333' });
+    expect(r.status).toBe(200);
+    expect(r.data.fx).toMatchObject({ from: 'BRL', to: 'USD' });
+    // R$ 100,00 (10000 centavos) → US$ em centavos
+    const camp = calls.find((c) => c.path === '/act_333/campaigns')!.p;
+    expect(Number(camp.get('daily_budget'))).toBe(Math.round(100 * rate * 100));
+    expect(r.data.fx.examples[0].from).toBe('100.00');
+    expect(calls.some((c) => c.path.startsWith('/act_222/'))).toBe(false);    const fq = await acc.client.get('/v1/fx/quote?from=BRL&to=USD');
+    expect(Number(fq.data.rate)).toBeCloseTo(rate, 4);
+  });
+
+  it('convertMetaMoney: centavos e moedas sem centavos', () => {
+    expect(convertMetaMoney('1000', 'BRL', 'USD', '0.18')).toBe('180'); // R$10 → US$1,80
+    expect(convertMetaMoney('1000', 'BRL', 'CLP', '170')).toBe('1700'); // R$10 → CLP 1700 (sem centavos)
+    expect(convertMetaMoney('5000', 'CLP', 'BRL', '0.0059')).toBe('2950'); // CLP 5000 → R$29,50
+    expect(convertMetaMoney('1', 'BRL', 'USD', '0.0001')).toBe('1'); // nunca zero
   });
 });

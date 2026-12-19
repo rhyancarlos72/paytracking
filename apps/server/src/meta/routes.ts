@@ -11,7 +11,7 @@ import { audit } from '../orgs/routes.js';
 import { FxTable } from '../fx/service.js';
 import { resolveAlert } from '../capi/outbox.js';
 import { exchangeCode, MetaApiError, MetaClient, metaAuthUrl, metaRedirectUri, normalizeAccountId } from './client.js';
-import { CrossAccountCopier, crossAccountHint, type CopyResult } from './cross-account.js';
+import { CrossAccountCopier, crossAccountHint, type CopyResult, type MoneyConverter } from './cross-account.js';
 import { entities, getConnection, handleMetaError, invalidateCache, invalidateEntities, metaMoneyToMinor, patchEntity } from './service.js';
 
 export const periodQuery = z.object({
@@ -105,6 +105,16 @@ export function metaRoutes(app: FastifyInstance, ctx: Ctx) {
     await invalidateCache(ctx, a.org.id);
     await audit(ctx, a.org.id, a.user.id, 'meta.disconnected');
     return { ok: true };
+  });
+
+  /** Cotação do dia entre duas moedas (usada para mostrar a conversão de orçamento ao copiar entre contas). */
+  app.get('/v1/fx/quote', async (req) => {
+    requireRole(req, 'viewer');
+    const q = parse(z.object({ from: z.string().regex(/^[A-Z]{3}$/), to: z.string().regex(/^[A-Z]{3}$/) }), req.query);
+    const today = localDate(ctx.now(), 'UTC');
+    const t = await FxTable.loadFor(ctx, [q.from, q.to], today, today);
+    const r = t.quote(q.from, q.to, today);
+    return r ? { rate: r.rate, date: r.rateDate } : null;
   });
 
   app.get('/v1/meta/ad-accounts', async (req) => {
@@ -209,16 +219,23 @@ export function metaRoutes(app: FastifyInstance, ctx: Ctx) {
       if (sourceAccount === b.accountId) throw badRequest('A conta de destino é a mesma de origem: use o botão Duplicar.');
       const srcAcc = accounts.find((x) => String(x.account_id).replace(/\D+/g, '') === sourceAccount);
       const srcCur = String(srcAcc?.currency ?? conn.accountCurrency ?? '');
-      if (srcCur && target.currency && srcCur !== target.currency) {
-        throw badRequest(`A conta de destino usa ${target.currency} e a de origem ${srcCur}: os orçamentos não podem ser copiados entre moedas diferentes.`);
-      }
       if (Number(target.account_status) !== 1) throw badRequest('A conta de destino não está ativa na Meta (desativada ou com pendência de pagamento).');
-      res = await new CrossAccountCopier(conn.client, b.accountId, sourceAccount, b.status).run(id, b.type);
+      // moedas diferentes: orçamentos, limite de gasto e lances são convertidos pela cotação do dia
+      let fx: MoneyConverter | null = null;
+      const tgtCur = String(target.currency ?? '');
+      if (srcCur && tgtCur && srcCur !== tgtCur) {
+        const today = localDate(ctx.now(), 'UTC');
+        const table = await FxTable.loadFor(ctx, [srcCur, tgtCur], today, today);
+        const q = table.quote(srcCur, tgtCur, today);
+        if (!q) throw badRequest(`Não há cotação de ${srcCur} para ${tgtCur} agora para converter os orçamentos. Tente de novo em alguns minutos.`);
+        fx = { from: srcCur, to: tgtCur, rate: q.rate, rateDate: q.rateDate };
+      }
+      res = await new CrossAccountCopier(conn.client, b.accountId, sourceAccount, b.status, 5000, fx).run(id, b.type);
     } catch (e) {
       if (e instanceof MetaApiError) metaError(new MetaApiError(crossAccountHint(e.message), e.code, e.httpStatus, e.fbtraceId));
       throw e;
     }
-    await audit(ctx, a.org.id, a.user.id, 'meta.copied_to_account', id, { type: b.type, target: b.accountId, newId: res!.newId, adsets: res!.adsets, ads: res!.ads, failed: res!.failed });
+    await audit(ctx, a.org.id, a.user.id, 'meta.copied_to_account', id, { type: b.type, target: b.accountId, newId: res!.newId, adsets: res!.adsets, ads: res!.ads, failed: res!.failed, fx: res!.fx ? { from: res!.fx.from, to: res!.fx.to, rate: res!.fx.rate } : undefined });
     return { ok: true, ...res! };
   });
 
