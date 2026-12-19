@@ -1689,7 +1689,7 @@ var require_connection_parameters = __commonJS({
     var quoteParamValue = function(value) {
       return "'" + ("" + value).replace(/\\/g, "\\\\").replace(/'/g, "\\'") + "'";
     };
-    var add2 = function(params, config3, paramName) {
+    var add3 = function(params, config3, paramName) {
       var value = config3[paramName];
       if (value !== void 0 && value !== null) {
         params.push(paramName + "=" + quoteParamValue(value));
@@ -1755,19 +1755,19 @@ var require_connection_parameters = __commonJS({
       }
       getLibpqConnectionString(cb) {
         var params = [];
-        add2(params, this, "user");
-        add2(params, this, "password");
-        add2(params, this, "port");
-        add2(params, this, "application_name");
-        add2(params, this, "fallback_application_name");
-        add2(params, this, "connect_timeout");
-        add2(params, this, "options");
+        add3(params, this, "user");
+        add3(params, this, "password");
+        add3(params, this, "port");
+        add3(params, this, "application_name");
+        add3(params, this, "fallback_application_name");
+        add3(params, this, "connect_timeout");
+        add3(params, this, "options");
         var ssl = typeof this.ssl === "object" ? this.ssl : this.ssl ? { sslmode: this.ssl } : {};
-        add2(params, ssl, "sslmode");
-        add2(params, ssl, "sslca");
-        add2(params, ssl, "sslkey");
-        add2(params, ssl, "sslcert");
-        add2(params, ssl, "sslrootcert");
+        add3(params, ssl, "sslmode");
+        add3(params, ssl, "sslca");
+        add3(params, ssl, "sslkey");
+        add3(params, ssl, "sslcert");
+        add3(params, ssl, "sslrootcert");
         if (this.database) {
           params.push("dbname=" + quoteParamValue(this.database));
         }
@@ -2028,12 +2028,12 @@ var require_query = __commonJS({
       handlePortalSuspended(connection) {
         this._getRows(connection, this.rows);
       }
-      _getRows(connection, rows) {
+      _getRows(connection, rows2) {
         connection.execute({
           portal: this.portal,
-          rows
+          rows: rows2
         });
-        if (!rows) {
+        if (!rows2) {
           connection.sync();
         } else {
           connection.flush();
@@ -2474,7 +2474,7 @@ var require_serializer = __commonJS({
         return emptyExecute;
       }
       const portal = config3.portal || "";
-      const rows = config3.rows || 0;
+      const rows2 = config3.rows || 0;
       const portalLength = Buffer.byteLength(portal);
       const len = 4 + portalLength + 1 + 4;
       const buff = Buffer.allocUnsafe(1 + len);
@@ -2482,7 +2482,7 @@ var require_serializer = __commonJS({
       buff.writeInt32BE(len, 1);
       buff.write(portal, 5, "utf-8");
       buff[portalLength + 5] = 0;
-      buff.writeUInt32BE(rows, buff.length - 4);
+      buff.writeUInt32BE(rows2, buff.length - 4);
       return buff;
     };
     var cancel = (processID, secretKey) => {
@@ -4443,7 +4443,7 @@ var require_query2 = __commonJS({
       var self = this;
       this.native = client2.native;
       client2.native.arrayMode = this._arrayMode;
-      var after = function(err, rows, results) {
+      var after = function(err, rows2, results) {
         client2.native.arrayMode = false;
         setImmediate(function() {
           self.emit("_done");
@@ -4453,13 +4453,13 @@ var require_query2 = __commonJS({
         }
         if (self._emitRowEvents) {
           if (results.length > 1) {
-            rows.forEach((rowOfRows, i) => {
+            rows2.forEach((rowOfRows, i) => {
               rowOfRows.forEach((row) => {
                 self.emit("row", row, results[i]);
               });
             });
           } else {
-            rows.forEach(function(row) {
+            rows2.forEach(function(row) {
               self.emit("row", row, results);
             });
           }
@@ -18231,45 +18231,45 @@ var PATTERN_IS_COMPLETE = /* @__PURE__ */ new Set([
   "xid"
 ]);
 function generateStringFormatCheck(doc, ctx2, def, accessor, needsValue = true) {
-  const fmt = def.format;
-  if (fmt === "base64") {
+  const fmt2 = def.format;
+  if (fmt2 === "base64") {
     const validator = addConstant(ctx2, isValidBase64);
     doc.write(`if (!${validator}(${accessor})) return INVALID;`);
     return accessor;
   }
-  if (fmt === "base64url") {
+  if (fmt2 === "base64url") {
     const validator = addConstant(ctx2, isValidBase64URL);
     doc.write(`if (!${validator}(${accessor})) return INVALID;`);
     return accessor;
   }
-  if (fmt === "jwt") {
+  if (fmt2 === "jwt") {
     const validator = addConstant(ctx2, isValidJWT);
     const alg = addConstant(ctx2, def.alg ?? null);
     doc.write(`if (!${validator}(${accessor}, ${alg})) return INVALID;`);
     return accessor;
   }
-  if (fmt === "ipv6") {
+  if (fmt2 === "ipv6") {
     const validator = addConstant(ctx2, isValidIPv6);
     doc.write(`if (!${validator}(${accessor})) return INVALID;`);
     return accessor;
   }
-  if (fmt === "cidrv6") {
+  if (fmt2 === "cidrv6") {
     const validator = addConstant(ctx2, isValidCIDRv6);
     doc.write(`if (!${validator}(${accessor})) return INVALID;`);
     return accessor;
   }
-  if (fmt === "credit_card") {
+  if (fmt2 === "credit_card") {
     const validator = addConstant(ctx2, isValidCreditCard);
     doc.write(`if (!${validator}(${accessor})) return INVALID;`);
     return accessor;
   }
-  if (fmt === "iban") {
+  if (fmt2 === "iban") {
     const validator = addConstant(ctx2, isValidIBAN);
     doc.write(`if (!${validator}(${accessor})) return INVALID;`);
     return accessor;
   }
   const formatDef = def;
-  if (fmt === "url" || fmt === "httpurl" || formatDef.normalize || formatDef.hostname !== void 0 || formatDef.protocol !== void 0) {
+  if (fmt2 === "url" || fmt2 === "httpurl" || formatDef.normalize || formatDef.hostname !== void 0 || formatDef.protocol !== void 0) {
     const parseConst = addConstant(ctx2, validateURL);
     const defConst = addConstant(ctx2, def);
     const trimVar = newVar(ctx2);
@@ -18295,12 +18295,12 @@ function generateStringFormatCheck(doc, ctx2, def, accessor, needsValue = true) 
   const customFn = def.fn;
   if (customFn) {
     if (isAsyncFunction(customFn))
-      throw new ZodCompileUnsupportedError(`async string format ${fmt}`);
+      throw new ZodCompileUnsupportedError(`async string format ${fmt2}`);
     const fnConst = addConstant(ctx2, customFn);
     doc.write(`if (!${fnConst}(${accessor})) return INVALID;`);
     return accessor;
   }
-  if (PATTERN_IS_COMPLETE.has(fmt) && def.pattern) {
+  if (PATTERN_IS_COMPLETE.has(fmt2) && def.pattern) {
     const patternConst = addConstant(ctx2, def.pattern);
     doc.write(`${patternConst}.lastIndex = 0;`);
     doc.write(`if (!${patternConst}.test(${accessor})) return INVALID;`);
@@ -38090,8 +38090,8 @@ function renderHtml(mail) {
   const facts = [];
   const flushFacts = () => {
     if (!facts.length) return "";
-    const rows = facts.splice(0).join("");
-    return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:4px 0 20px;background:#f6f5fb;border-radius:12px">${rows}</table>`;
+    const rows2 = facts.splice(0).join("");
+    return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:4px 0 20px;background:#f6f5fb;border-radius:12px">${rows2}</table>`;
   };
   let body = "";
   let btn = 0;
@@ -38207,6 +38207,49 @@ function createCtx(config3, db, overrides = {}) {
     log,
     ...overrides
   };
+}
+
+// ../../packages/domain/src/money.ts
+var EXPONENTS = {
+  BIF: 0,
+  CLP: 0,
+  DJF: 0,
+  GNF: 0,
+  ISK: 0,
+  JPY: 0,
+  KMF: 0,
+  KRW: 0,
+  PYG: 0,
+  RWF: 0,
+  UGX: 0,
+  UYI: 0,
+  VND: 0,
+  VUV: 0,
+  XAF: 0,
+  XOF: 0,
+  XPF: 0,
+  BHD: 3,
+  IQD: 3,
+  JOD: 3,
+  KWD: 3,
+  LYD: 3,
+  OMR: 3,
+  TND: 3
+};
+function currencyExponent(currency) {
+  return EXPONENTS[currency] ?? 2;
+}
+function minorToDecimalString(amountMinor, currency) {
+  const exp = currencyExponent(currency);
+  const neg = amountMinor < 0n;
+  const abs = neg ? -amountMinor : amountMinor;
+  const s = abs.toString().padStart(exp + 1, "0");
+  const intPart = exp ? s.slice(0, -exp) : s;
+  const frac = exp ? "." + s.slice(-exp) : "";
+  return (neg ? "-" : "") + intPart + frac;
+}
+function minorToNumber(amountMinor, currency) {
+  return Number(minorToDecimalString(amountMinor, currency));
 }
 
 // ../../packages/domain/src/events.ts
@@ -38477,7 +38520,7 @@ var MetaClient = class {
     const top = await this.request("POST", `/${id}/copies`, { status_option: "ACTIVE", deep_copy: "false" });
     const newId = String(top?.copied_campaign_id ?? top?.copied_adset_id ?? top?.id ?? "");
     if (!newId) throw new MetaApiError("A Meta n\xE3o devolveu o ID da c\xF3pia.", null, 0);
-    const live = (rows) => rows.filter((x) => !["DELETED", "ARCHIVED"].includes(String(x?.effective_status ?? x?.status ?? "").toUpperCase()));
+    const live = (rows2) => rows2.filter((x) => !["DELETED", "ARCHIVED"].includes(String(x?.effective_status ?? x?.status ?? "").toUpperCase()));
     const out2 = { newId, adsets: 0, ads: 0, failed: 0, firstError: null };
     const fail = (e) => {
       out2.failed++;
@@ -38634,8 +38677,8 @@ var metr = (x) => {
 var FIELDS = "campaign_id,campaign_name,adset_id,adset_name,ad_id,ad_name,spend,impressions,frequency,cpm,ctr,inline_link_click_ctr,inline_link_clicks,actions,action_values";
 for (const level of ["account", "campaign", "adset", "ad"]) {
   try {
-    const rows = await client.getAll(`/${acc}/insights`, { level, fields: FIELDS, time_range, limit: "500" });
-    out({ [level]: rows.filter((r) => Number(r.spend) > 0).sort((a, b) => Number(b.spend) - Number(a.spend)).slice(0, 60).map((r) => ({
+    const rows2 = await client.getAll(`/${acc}/insights`, { level, fields: FIELDS, time_range, limit: "500" });
+    out({ [level]: rows2.filter((r) => Number(r.spend) > 0).sort((a, b) => Number(b.spend) - Number(a.spend)).slice(0, 60).map((r) => ({
       id: r.ad_id ?? r.adset_id ?? r.campaign_id,
       nome: level === "ad" ? `${r.campaign_name} > ${r.adset_name} > ${r.ad_name}` : level === "adset" ? `${r.campaign_name} > ${r.adset_name}` : r.campaign_name,
       ...metr(r)
@@ -38645,8 +38688,8 @@ for (const level of ["account", "campaign", "adset", "ad"]) {
   }
 }
 try {
-  const rows = await client.getAll(`/${acc}/insights`, { level: "account", time_increment: "1", fields: "spend,impressions,inline_link_clicks,inline_link_click_ctr,cpm,frequency,actions,action_values,date_start", time_range, limit: "100" });
-  out({ porDia: rows.map((r) => ({ dia: r.date_start, ...metr(r) })) });
+  const rows2 = await client.getAll(`/${acc}/insights`, { level: "account", time_increment: "1", fields: "spend,impressions,inline_link_clicks,inline_link_click_ctr,cpm,frequency,actions,action_values,date_start", time_range, limit: "100" });
+  out({ porDia: rows2.map((r) => ({ dia: r.date_start, ...metr(r) })) });
 } catch (e) {
   out({ porDiaErro: e.message });
 }
@@ -38670,26 +38713,49 @@ try {
 } catch (e) {
   out({ anunciosErro: e.message });
 }
-var sales = await pool.query(
-  `SELECT coalesce(utm_campaign, '(sem)') AS camp, coalesce(utm_content, '(sem)') AS anuncio, count(*)::int AS vendas,
-          round(sum(amount_minor) / 100.0, 2) AS bruto, round(sum(coalesce(net_minor, amount_minor)) / 100.0, 2) AS liquido
-     FROM payments WHERE org_id = $1 AND status = 'approved' AND approved_at >= ($2::date::timestamp AT TIME ZONE '${TZ}')
-    GROUP BY 1, 2 ORDER BY 3 DESC LIMIT 80`,
+var rows = (await pool.query(
+  `SELECT (approved_at AT TIME ZONE '${TZ}')::date::text AS dia, currency, amount_minor, net_minor, utm_source,
+          coalesce(utm_campaign, '(sem)') AS camp, coalesce(utm_content, '(sem)') AS anuncio,
+          coalesce(products->0->>'name', products->0->>'id', '(sem)') AS produto
+     FROM payments WHERE org_id = $1 AND status = 'approved' AND approved_at >= ($2::date::timestamp AT TIME ZONE '${TZ}')`,
   [px.org_id, since]
-);
-out({ vendasReaisPorUtm: sales.rows });
-var tot = await pool.query(
-  `SELECT (approved_at AT TIME ZONE '${TZ}')::date AS dia, count(*)::int AS vendas, round(sum(amount_minor) / 100.0, 2) AS bruto, round(sum(coalesce(net_minor, amount_minor)) / 100.0, 2) AS liquido,
-          count(*) FILTER (WHERE utm_source ILIKE ANY(ARRAY['%fb%','%facebook%','%ig%','%instagram%','%meta%']))::int AS de_meta
-     FROM payments WHERE org_id = $1 AND status = 'approved' AND approved_at >= ($2::date::timestamp AT TIME ZONE '${TZ}') GROUP BY 1 ORDER BY 1`,
-  [px.org_id, since]
-);
-out({ vendasReaisPorDia: tot.rows });
-var prod = await pool.query(
-  `SELECT coalesce(products->0->>'name', products->0->>'id', '(sem)') AS produto, count(*)::int AS vendas, round(sum(amount_minor) / 100.0, 2) AS bruto
-     FROM payments WHERE org_id = $1 AND status = 'approved' AND approved_at >= ($2::date::timestamp AT TIME ZONE '${TZ}') GROUP BY 1 ORDER BY 2 DESC LIMIT 20`,
-  [px.org_id, since]
-);
-out({ vendasPorProduto: prod.rows });
+)).rows;
+var curs = [...new Set(rows.map((r) => r.currency).concat("BRL"))];
+var fx = (await pool.query(`SELECT rate_date::text AS d, quote, rate::float AS r FROM fx_rates WHERE base = 'EUR' AND quote = ANY($1)
+  AND rate_date >= ($2::date - 10) ORDER BY rate_date`, [curs, since])).rows;
+var rate = (cur, day) => {
+  let r = null;
+  for (const x of fx) if (x.quote === cur && x.d <= day) r = x.r;
+  return r ?? fx.filter((x) => x.quote === cur).at(-1)?.r ?? null;
+};
+var brl = (minor, cur, day) => {
+  const v = minorToNumber(BigInt(String(minor)), cur);
+  if (cur === "BRL") return v;
+  const a = rate(cur, day), b = rate("BRL", day);
+  return a && b ? v / a * b : NaN;
+};
+var add2 = (m, k, r) => {
+  const o = m.get(k) ?? { vendas: 0, brl: 0, liquidoBrl: 0, moedas: /* @__PURE__ */ new Set() };
+  o.vendas++;
+  o.brl += brl(r.amount_minor, r.currency, r.dia);
+  o.liquidoBrl += brl(r.net_minor ?? r.amount_minor, r.currency, r.dia);
+  o.moedas.add(r.currency);
+  m.set(k, o);
+};
+var fmt = (m) => [...m].map(([k, o]) => ({ k, vendas: o.vendas, brl: +o.brl.toFixed(2), liquidoBrl: +o.liquidoBrl.toFixed(2), moedas: [...o.moedas].join(",") })).sort((a, b) => b.brl - a.brl);
+var byUtm = /* @__PURE__ */ new Map();
+var byDay = /* @__PURE__ */ new Map();
+var byProd = /* @__PURE__ */ new Map();
+var byCur = /* @__PURE__ */ new Map();
+for (const r of rows) {
+  add2(byUtm, `${r.camp} >> ${r.anuncio}`, r);
+  add2(byDay, r.dia, r);
+  add2(byProd, r.produto, r);
+  add2(byCur, r.currency, r);
+}
+out({ vendasPorMoeda: fmt(byCur) });
+out({ vendasReaisPorDia: fmt(byDay).sort((a, b) => a.k.localeCompare(b.k)) });
+out({ vendasPorProduto: fmt(byProd).slice(0, 25) });
+out({ vendasReaisPorUtm: fmt(byUtm).slice(0, 80) });
 await pool.end();
 //# sourceMappingURL=check-campaigns.js.map
