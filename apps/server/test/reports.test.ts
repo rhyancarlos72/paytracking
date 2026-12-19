@@ -293,15 +293,24 @@ describe('resumo mês a mês (story)', () => {
       { date_start: lm, spend: '150.00', impressions: '1', clicks: '1', inline_link_clicks: '1' },
     ] }));
     const r = (await acc.client.get('/v1/reports/monthly?months=3')).data;
-    expect(r.months.map((m: any) => m.partial)).toEqual([false, false, true]);
-    expect(r.months[2]).toMatchObject({ month: today().slice(0, 7), sales: 1, revenueMinor: '10000', spendMinor: '3000', profitMinor: '7000' });
-    expect(r.months[1]).toMatchObject({ month: lm.slice(0, 7), sales: 1, revenueMinor: '40000', spendMinor: '15000', profitMinor: '25000' });
-    expect(r.closedMonths).toBe(1);
-    expect(r.avgProfitMinor).toBe('25000');
-    expect(r.avgRevenueMinor).toBe('40000');
-    expect((await acc.client.get('/v1/reports/monthly?months=13')).data.months).toHaveLength(13);
+    // mês retrasado (antes da 1ª venda) sai; mês passado começou no dia 10 → aparece, mas fora da média
+    expect(r.months.map((m: any) => [m.partial, m.tracking])).toEqual([[false, 'started'], [true, 'full']]);
+    expect(r.months[1]).toMatchObject({ month: today().slice(0, 7), sales: 1, revenueMinor: '10000', spendMinor: '3000', profitMinor: '7000' });
+    expect(r.months[0]).toMatchObject({ month: lm.slice(0, 7), sales: 1, revenueMinor: '40000', spendMinor: '15000', profitMinor: '25000' });
+    expect(r.closedMonths).toBe(0);
+    expect(r.avgProfitMinor).toBe(null);
+    // venda no dia 1 → o mês conta inteiro na média
+    const lm1 = new Date(lastMonth10); lm1.setUTCDate(1);
+    await env.db.query(`UPDATE payments SET approved_at = $2, created_at = $2 WHERE org_id = $1 AND amount_minor = 40000`, [acc.orgId, lm1]);
+    env.fake.on(/act_7\/insights/, () => json(200, { data: [{ date_start: lm1.toISOString().slice(0, 10), spend: '150.00', impressions: '1', clicks: '1', inline_link_clicks: '1' }] }));
+    const r2 = (await acc.client.get('/v1/reports/monthly?months=4')).data;
+    expect(r2.months.map((m: any) => m.tracking)).toEqual(['full', 'full']);
+    expect(r2.closedMonths).toBe(1);
+    expect(r2.avgProfitMinor).toBe('25000');
+    expect(r2.avgRevenueMinor).toBe('40000');
+    expect((await acc.client.get('/v1/reports/monthly?months=13')).data.months).toHaveLength(2);
     const other = await newAccount(env);
-    expect((await other.client.get('/v1/reports/monthly')).data.months.every((m: any) => m.sales === 0)).toBe(true);
+    expect((await other.client.get('/v1/reports/monthly')).data.months).toHaveLength(1); // só o mês atual, vazio
   });
 });
 

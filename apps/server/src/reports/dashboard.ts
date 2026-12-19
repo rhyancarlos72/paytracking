@@ -320,9 +320,15 @@ export async function monthlySummary(ctx: Ctx, org: OrgSummary, months = 6) {
     const c = fx.convert(metaMoneyToMinor(d.spend, meta!.currency), meta!.currency, org.reporting_currency, d.date);
     if (c.converted) spendByDay.set(d.date, c.amountMinor);
   }
+  // meses antes da 1ª venda registrada não têm dados (só gasto) — não entram no story nem na média;
+  // o mês da 1ª venda só conta na média se o rastreio pegou o mês desde o começo (até o dia 3)
+  const firstQ = await ctx.db.query<{ at: Date | null }>(`SELECT min(approved_at) AS at FROM payments WHERE org_id = $1 AND status = 'approved'`, [org.id]);
+  const firstSale = firstQ.rows[0]?.at ? localDate(firstQ.rows[0].at, org.timezone) : null;
   const rows = starts.map((start, i) => {
     const partial = i === starts.length - 1;
     const end = partial ? today : addDays(starts[i + 1]!, -1);
+    const tracking: 'none' | 'started' | 'full' = !firstSale || firstSale > end ? 'none'
+      : firstSale.slice(0, 7) === start.slice(0, 7) && Number(firstSale.slice(8)) > 3 ? 'started' : 'full';
     let count = 0; let revenue = 0n; let net = 0n; let spend = 0n;
     for (const day of eachDay(start, end)) {
       const b = sales.byDay.get(day);
@@ -330,19 +336,19 @@ export async function monthlySummary(ctx: Ctx, org: OrgSummary, months = 6) {
       spend += spendByDay.get(day) ?? 0n;
     }
     return {
-      month: start.slice(0, 7), since: start, until: end, partial, days: diffDays(start, end) + 1,
+      month: start.slice(0, 7), since: start, until: end, partial, tracking, days: diffDays(start, end) + 1,
       sales: count, revenueMinor: revenue, netMinor: net, spendMinor: meta ? spend : null,
       profitMinor: meta ? net - spend : null, roas: meta && spend > 0n ? Number(revenue) / Number(spend) : null,
     };
   });
-  const closed = rows.filter((r) => !r.partial && r.sales > 0);
+  const closed = rows.filter((r) => !r.partial && r.tracking === 'full' && r.sales > 0);
   const avg = (pick: (r: (typeof rows)[number]) => bigint | null) => {
     const v = closed.map(pick).filter((x): x is bigint => x !== null);
     return v.length ? v.reduce((a, b) => a + b, 0n) / BigInt(v.length) : null;
   };
   return {
     currency: org.reporting_currency, orgName: org.name, metaConnected: !!meta, feeEstimatePct: (org.fee_estimate_bp ?? 0) / 100,
-    months: rows, closedMonths: closed.length,
+    months: rows.filter((r) => r.tracking !== 'none' || r.partial), firstSale, closedMonths: closed.length,
     avgRevenueMinor: avg((r) => r.revenueMinor), avgProfitMinor: avg((r) => r.profitMinor), avgSpendMinor: avg((r) => r.spendMinor),
   };
 }

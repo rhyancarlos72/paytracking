@@ -7,11 +7,11 @@ import { useToast } from './toast';
 import { Button, Callout, Modal, Segmented, Select, Skeleton, Switch } from './ui';
 
 export type MonthRow = {
-  month: string; since: string; until: string; partial: boolean; days: number; sales: number;
+  month: string; since: string; until: string; partial: boolean; tracking: 'none' | 'started' | 'full'; days: number; sales: number;
   revenueMinor: string; netMinor: string; spendMinor: string | null; profitMinor: string | null; roas: number | null;
 };
 export type Monthly = {
-  currency: string; orgName: string; metaConnected: boolean; feeEstimatePct: number; months: MonthRow[]; closedMonths: number;
+  currency: string; orgName: string; metaConnected: boolean; feeEstimatePct: number; months: MonthRow[]; firstSale: string | null; closedMonths: number;
   avgRevenueMinor: string | null; avgProfitMinor: string | null; avgSpendMinor: string | null;
 };
 
@@ -96,10 +96,13 @@ export function drawStory(g: CanvasRenderingContext2D, data: Monthly, opt: Story
   }
 
   // herói: média de lucro mensal (meses fechados)
-  const closed = data.months.filter((m) => !m.partial && m.sales > 0);
-  const avg = closed.length ? closed.reduce((a, m) => a + profitOf(m, meta), 0) / closed.length : 0;
+  const closed = data.months.filter((m) => !m.partial && m.tracking === 'full' && m.sales > 0);
+  const now = data.months.find((m) => m.partial);
+  // sem mês fechado completo ainda: mostra o mês atual até hoje
+  const avg = closed.length ? closed.reduce((a, m) => a + profitOf(m, meta), 0) / closed.length : now ? profitOf(now, meta) : 0;
   g.textAlign = 'left'; g.fillStyle = C.muted; g.font = `500 44px ${FONT}`;
-  g.fillText(meta ? 'Minha média de lucro mensal' : 'Minha média mensal (líquido)', L, 330);
+  g.fillText(!closed.length && now ? `${meta ? 'Meu lucro' : 'Meu líquido'} em ${MONTH_LONG[mIdx(now.month)]} até agora`
+    : meta ? 'Minha média de lucro mensal' : 'Minha média mensal (líquido)', L, 330);
   const hero = fmt(avg);
   const heroSize = fitText(g, hero, 800, 168, R - L);
   const hg = g.createLinearGradient(L, 360, R, 520);
@@ -110,12 +113,14 @@ export function drawStory(g: CanvasRenderingContext2D, data: Monthly, opt: Story
   const avgRev = closed.length ? closed.reduce((a, m) => a + Number(m.revenueMinor), 0) / closed.length : 0;
   g.fillText(closed.length
     ? `${closed.length} ${closed.length === 1 ? 'mês fechado' : 'meses fechados'} · faturamento médio ${fmt(avgRev)}`
-    : 'ainda sem mês fechado com vendas', L, 330 + heroSize * 1.02 + 62);
+    : now ? `${now.sales.toLocaleString('pt-BR')} vendas · faturamento ${fmt(now.revenueMinor)}` : 'ainda sem vendas', L, 330 + heroSize * 1.02 + 62);
 
   // cartão do mês em destaque
   const fi = data.months.findIndex((m) => m.month === opt.focus);
   const fm = data.months[fi];
-  const pm = fi > 0 ? data.months[fi - 1] : undefined;
+  const pm0 = fi > 0 ? data.months[fi - 1] : undefined;
+  // comparar com um mês que o rastreio pegou pela metade engana — sem comparação
+  const pm = fm?.tracking === 'full' && pm0?.tracking === 'full' ? pm0 : undefined;
   const cardY = 610; const cardH = 500;
   roundRect(g, L, cardY, R - L, cardH, 40);
   g.fillStyle = C.card; g.fill(); g.strokeStyle = C.cardLine; g.lineWidth = 2; g.stroke();
@@ -125,6 +130,7 @@ export function drawStory(g: CanvasRenderingContext2D, data: Monthly, opt: Story
     g.fillText(title, L + 48, cardY + 84);
     const tw = g.measureText(title).width;
     if (fm.partial) pill(g, L + 48 + tw + 20, cardY + 70, `até dia ${Number(fm.until.slice(8))}`, '#BFDBFE', 'rgba(59,130,246,0.22)', 24);
+    else if (fm.tracking === 'started' && data.firstSale) pill(g, L + 48 + tw + 20, cardY + 70, `desde dia ${Number(data.firstSale.slice(8))}`, '#FDE68A', 'rgba(245,158,11,0.20)', 24);
     if (pm) { g.fillStyle = C.faint; g.font = `500 26px ${FONT}`; g.textAlign = 'right'; g.fillText(`vs. ${MONTH_LONG[mIdx(pm.month)]}`, R - 48, cardY + 82); }
 
     const cells: Array<{ label: string; value: string; d: ReturnType<typeof deltaText>; color: string; goodUp?: boolean }> = [
@@ -205,7 +211,7 @@ export function drawStory(g: CanvasRenderingContext2D, data: Monthly, opt: Story
     }
     // mês
     g.textAlign = 'center'; g.fillStyle = focus ? C.text : C.muted; g.font = `${focus ? 700 : 500} ${rows.length > 8 ? 24 : 28}px ${FONT}`;
-    g.fillText(MONTH_SHORT[mIdx(m.month)]! + (m.partial ? '*' : ''), cx, Math.max(zeroY, chBottom) + 44);
+    g.fillText(MONTH_SHORT[mIdx(m.month)]! + (m.partial ? '*' : m.tracking === 'started' ? '¹' : ''), cx, Math.max(zeroY, chBottom) + 44);
   });
 
   // destaques
@@ -228,7 +234,8 @@ export function drawStory(g: CanvasRenderingContext2D, data: Monthly, opt: Story
 
   // rodapé
   g.textAlign = 'center'; g.fillStyle = C.faint; g.font = `500 24px ${FONT}`;
-  const note = [rows.some((m) => m.partial) ? '* mês em andamento' : '', meta ? 'lucro = líquido − anúncios' : ''].filter(Boolean).join(' · ');
+  const started = rows.find((m) => m.tracking === 'started');
+  const note = [rows.some((m) => m.partial) ? '* mês em andamento' : '', started && data.firstSale ? `¹ ${MONTH_SHORT[mIdx(started.month)]}: rastreado a partir do dia ${Number(data.firstSale.slice(8))}` : '', meta ? 'lucro = líquido − anúncios' : ''].filter(Boolean).join(' · ');
   if (note) g.fillText(note, W / 2, 1838);
   g.fillStyle = 'rgba(148,163,184,0.55)'; g.font = `600 24px ${FONT}`;
   g.fillText('paytracking.com.br', W / 2, 1878);
