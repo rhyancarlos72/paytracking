@@ -39086,7 +39086,9 @@ async function monthlySummary(ctx2, org2, months = 6) {
   const starts = [today.slice(0, 8) + "01"];
   while (starts.length < n) starts.unshift(addDays(starts[0], -1).slice(0, 8) + "01");
   const since = starts[0];
-  const w = reportWindow("custom", org2.timezone, { now: ctx2.now(), since, until: today });
+  const head = reportWindow("custom", org2.timezone, { now: ctx2.now(), since, until: since });
+  const tail = reportWindow("custom", org2.timezone, { now: ctx2.now(), since: today.slice(0, 8) + "01", until: today });
+  const w = { ...tail, since, startUtc: head.startUtc, days: diffDays(since, today) + 1 };
   const meta3 = await accountDaily(ctx2, org2.id, since, today).catch(() => null);
   const fx = await FxTable.loadFor(ctx2, [org2.reporting_currency, ...await currenciesInUse(ctx2, org2.id), meta3?.currency ?? ""], since, today);
   const sales = await salesBuckets(ctx2, org2, w, {}, fx, "approved_at", `status = 'approved'`);
