@@ -308,7 +308,10 @@ export async function monthlySummary(ctx: Ctx, org: OrgSummary, months = 6) {
   const starts: string[] = [today.slice(0, 8) + '01'];
   while (starts.length < n) starts.unshift(addDays(starts[0]!, -1).slice(0, 8) + '01');
   const since = starts[0]!;
-  const w = reportWindow('custom', org.timezone, { now: ctx.now(), since, until: today });
+  // até 13 meses passa do limite de 366 dias do reportWindow: junta o início de um com o fim do outro
+  const head = reportWindow('custom', org.timezone, { now: ctx.now(), since, until: since });
+  const tail = reportWindow('custom', org.timezone, { now: ctx.now(), since: today.slice(0, 8) + '01', until: today });
+  const w = { ...tail, since, startUtc: head.startUtc, days: diffDays(since, today) + 1 } as ReportWindow;
   const meta = await accountDaily(ctx, org.id, since, today).catch(() => null);
   const fx = await FxTable.loadFor(ctx, [org.reporting_currency, ...(await currenciesInUse(ctx, org.id)), meta?.currency ?? ''], since, today);
   const sales = await salesBuckets(ctx, org, w, {}, fx, 'approved_at', `status = 'approved'`);

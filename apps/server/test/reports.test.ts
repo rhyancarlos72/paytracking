@@ -299,6 +299,7 @@ describe('resumo mês a mês (story)', () => {
     expect(r.closedMonths).toBe(1);
     expect(r.avgProfitMinor).toBe('25000');
     expect(r.avgRevenueMinor).toBe('40000');
+    expect((await acc.client.get('/v1/reports/monthly?months=13')).data.months).toHaveLength(13);
     const other = await newAccount(env);
     expect((await other.client.get('/v1/reports/monthly')).data.months.every((m: any) => m.sales === 0)).toBe(true);
   });
