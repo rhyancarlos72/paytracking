@@ -97554,6 +97554,13 @@ async function loadReviewResult(ctx) {
 }
 
 // src/meta/cross-account.ts
+var META_NO_CENTS = /* @__PURE__ */ new Set(["CLP", "COP", "CRC", "HUF", "ISK", "IDR", "JPY", "KRW", "PYG", "TWD", "VND"]);
+var metaOffset = (cur) => META_NO_CENTS.has(cur.toUpperCase()) ? 1 : 100;
+function convertMetaMoney(units, from, to, rate) {
+  const major = Number(units) / metaOffset(from);
+  const out = Math.round(major * Number(rate) * metaOffset(to));
+  return String(Math.max(1, out));
+}
 var CAMPAIGN_FIELDS = "name,objective,buying_type,special_ad_categories,special_ad_category_country,bid_strategy,daily_budget,lifetime_budget,spend_cap,status,account_id";
 var ADSET_FIELDS = "name,campaign_id,optimization_goal,billing_event,bid_strategy,bid_amount,bid_constraints,daily_budget,lifetime_budget,targeting,promoted_object,attribution_spec,destination_type,end_time,pacing_type,is_dynamic_creative,dsa_beneficiary,dsa_payor,status,effective_status";
 var AD_FIELDS = "name,adset_id,status,effective_status,account_id,creative{id,name,object_story_id,effective_object_story_id,object_story_spec,asset_feed_spec,url_tags,degrees_of_freedom_spec}";
@@ -97568,22 +97575,33 @@ function crossAccountHint(msg2) {
   return msg2;
 }
 var CrossAccountCopier = class {
-  constructor(c, target, sourceAccount, topStatus, pollMs = 5e3) {
+  constructor(c, target, sourceAccount, topStatus, pollMs = 5e3, fx = null) {
     this.c = c;
     this.target = target;
     this.sourceAccount = sourceAccount;
     this.topStatus = topStatus;
     this.pollMs = pollMs;
+    this.fx = fx;
     this.out = { newId: "", campaignId: "", adsets: 0, ads: 0, failed: 0, firstError: null, warnings: [], targetAccountId: target };
+    if (fx) this.out.fx = { ...fx, examples: [] };
   }
   c;
   target;
   sourceAccount;
   topStatus;
   pollMs;
+  fx;
   images = /* @__PURE__ */ new Map();
   videos = /* @__PURE__ */ new Map();
   out;
+  /** Valor em dinheiro da Meta na moeda da conta de destino (convertido pela cotação do dia, se preciso). */
+  money(v) {
+    if (!this.fx) return String(v);
+    const out = convertMetaMoney(String(v), this.fx.from, this.fx.to, this.fx.rate);
+    const ex = this.out.fx.examples;
+    if (ex.length < 3) ex.push({ from: (Number(v) / metaOffset(this.fx.from)).toFixed(metaOffset(this.fx.from) === 1 ? 0 : 2), to: (Number(out) / metaOffset(this.fx.to)).toFixed(metaOffset(this.fx.to) === 1 ? 0 : 2) });
+    return out;
+  }
   act() {
     return `/act_${this.target}`;
   }
@@ -97638,11 +97656,11 @@ var CrossAccountCopier = class {
     if (camp.buying_type) p.buying_type = String(camp.buying_type);
     if (Array.isArray(camp.special_ad_category_country) && camp.special_ad_category_country.length) p.special_ad_category_country = json2(camp.special_ad_category_country);
     const cbo = !!(camp.daily_budget || camp.lifetime_budget);
-    if (camp.daily_budget) p.daily_budget = String(camp.daily_budget);
-    if (camp.lifetime_budget) p.lifetime_budget = String(camp.lifetime_budget);
+    if (camp.daily_budget) p.daily_budget = this.money(camp.daily_budget);
+    if (camp.lifetime_budget) p.lifetime_budget = this.money(camp.lifetime_budget);
     if (cbo && camp.bid_strategy) p.bid_strategy = String(camp.bid_strategy);
     if (!cbo) p.is_adset_budget_sharing_enabled = "false";
-    if (camp.spend_cap) p.spend_cap = String(camp.spend_cap);
+    if (camp.spend_cap) p.spend_cap = this.money(camp.spend_cap);
     const r = await this.c.post(`${this.act()}/campaigns`, p);
     const nid = String(r?.id ?? "");
     if (!nid) throw new MetaApiError("A Meta n\xE3o devolveu o ID da campanha criada.", null, 0);
@@ -97675,11 +97693,11 @@ var CrossAccountCopier = class {
       if (s[k] != null) p[k] = Array.isArray(s[k]) ? json2(s[k]) : String(s[k]);
     }
     if (!cbo) {
-      if (s.daily_budget) p.daily_budget = String(s.daily_budget);
-      if (s.lifetime_budget) p.lifetime_budget = String(s.lifetime_budget);
+      if (s.daily_budget) p.daily_budget = this.money(s.daily_budget);
+      if (s.lifetime_budget) p.lifetime_budget = this.money(s.lifetime_budget);
       if (s.bid_strategy) p.bid_strategy = String(s.bid_strategy);
     }
-    if (s.bid_amount) p.bid_amount = String(s.bid_amount);
+    if (s.bid_amount) p.bid_amount = this.money(s.bid_amount);
     if (s.bid_constraints) p.bid_constraints = json2(s.bid_constraints);
     if (s.promoted_object) p.promoted_object = json2(s.promoted_object);
     if (Array.isArray(s.attribution_spec) && s.attribution_spec.length) p.attribution_spec = json2(s.attribution_spec);
@@ -98010,6 +98028,14 @@ function metaRoutes(app, ctx) {
     await audit(ctx, a.org.id, a.user.id, "meta.disconnected");
     return { ok: true };
   });
+  app.get("/v1/fx/quote", async (req) => {
+    requireRole(req, "viewer");
+    const q = parse5(external_exports.object({ from: external_exports.string().regex(/^[A-Z]{3}$/), to: external_exports.string().regex(/^[A-Z]{3}$/) }), req.query);
+    const today = localDate(ctx.now(), "UTC");
+    const t = await FxTable.loadFor(ctx, [q.from, q.to], today, today);
+    const r = t.quote(q.from, q.to, today);
+    return r ? { rate: r.rate, date: r.rateDate } : null;
+  });
   app.get("/v1/meta/ad-accounts", async (req) => {
     const a = requireRole(req, "viewer");
     const conn = await getConnection(ctx, a.org.id);
@@ -98104,16 +98130,22 @@ function metaRoutes(app, ctx) {
       if (sourceAccount === b.accountId) throw badRequest("A conta de destino \xE9 a mesma de origem: use o bot\xE3o Duplicar.");
       const srcAcc = accounts.find((x) => String(x.account_id).replace(/\D+/g, "") === sourceAccount);
       const srcCur = String(srcAcc?.currency ?? conn.accountCurrency ?? "");
-      if (srcCur && target.currency && srcCur !== target.currency) {
-        throw badRequest(`A conta de destino usa ${target.currency} e a de origem ${srcCur}: os or\xE7amentos n\xE3o podem ser copiados entre moedas diferentes.`);
-      }
       if (Number(target.account_status) !== 1) throw badRequest("A conta de destino n\xE3o est\xE1 ativa na Meta (desativada ou com pend\xEAncia de pagamento).");
-      res = await new CrossAccountCopier(conn.client, b.accountId, sourceAccount, b.status).run(id, b.type);
+      let fx = null;
+      const tgtCur = String(target.currency ?? "");
+      if (srcCur && tgtCur && srcCur !== tgtCur) {
+        const today = localDate(ctx.now(), "UTC");
+        const table = await FxTable.loadFor(ctx, [srcCur, tgtCur], today, today);
+        const q = table.quote(srcCur, tgtCur, today);
+        if (!q) throw badRequest(`N\xE3o h\xE1 cota\xE7\xE3o de ${srcCur} para ${tgtCur} agora para converter os or\xE7amentos. Tente de novo em alguns minutos.`);
+        fx = { from: srcCur, to: tgtCur, rate: q.rate, rateDate: q.rateDate };
+      }
+      res = await new CrossAccountCopier(conn.client, b.accountId, sourceAccount, b.status, 5e3, fx).run(id, b.type);
     } catch (e) {
       if (e instanceof MetaApiError) metaError(new MetaApiError(crossAccountHint(e.message), e.code, e.httpStatus, e.fbtraceId));
       throw e;
     }
-    await audit(ctx, a.org.id, a.user.id, "meta.copied_to_account", id, { type: b.type, target: b.accountId, newId: res.newId, adsets: res.adsets, ads: res.ads, failed: res.failed });
+    await audit(ctx, a.org.id, a.user.id, "meta.copied_to_account", id, { type: b.type, target: b.accountId, newId: res.newId, adsets: res.adsets, ads: res.ads, failed: res.failed, fx: res.fx ? { from: res.fx.from, to: res.fx.to, rate: res.fx.rate } : void 0 });
     return { ok: true, ...res };
   });
   app.post("/v1/meta/entities/:id/budget", async (req) => {
