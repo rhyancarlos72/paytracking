@@ -98633,7 +98633,7 @@ async function monthlySummary(ctx, org, months = 6) {
         revenue += b.amountMinor;
         net8 += b.netMinor;
       }
-      spend += spendByDay.get(day) ?? 0n;
+      if (!firstSale || day >= firstSale) spend += spendByDay.get(day) ?? 0n;
     }
     return {
       month: start.slice(0, 7),
