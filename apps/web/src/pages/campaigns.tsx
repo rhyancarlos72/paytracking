@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import clsx from 'clsx';
-import { ArrowDown, ArrowUp, ArrowUpDown, CircleDollarSign, Clock, Copy, Flame, Info, Megaphone, MousePointerClick, Pause, Pencil, Play, RefreshCw, Search, Send, ShoppingBag, Target, TrendingDown, TrendingUp, Trophy, Wallet, X } from 'lucide-react';
+import { ArrowDown, ArrowUp, ArrowUpDown, CircleDollarSign, Clock, Copy, Flame, Info, Megaphone, MousePointerClick, Pause, Pencil, Play, RefreshCw, Repeat, Search, Send, ShoppingBag, Target, TrendingDown, TrendingUp, Trophy, Wallet, X } from 'lucide-react';
 import { useMemo, useRef, useState, type ReactNode } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { PeriodPicker, usePeriod } from '../components/period';
@@ -111,7 +111,7 @@ export default function CampaignsPage() {
   // copiar para outra conta de anúncio: ids escolhidos (linha ou seleção)
   const [copyIds, setCopyIds] = useState<string[] | null>(null);
   // duplicar: se o pixel não tem API de Conversões, pergunta se quer trocar antes
-  const [swapAsk, setSwapAsk] = useState<{ ids: string[]; pixels: Record<string, EntityPixels | null>; keep: () => void } | null>(null);
+  const [swapAsk, setSwapAsk] = useState<{ ids: string[]; pixels: Record<string, EntityPixels | null>; keep: () => void; manual?: boolean } | null>(null);
   const [checkingPixel, setCheckingPixel] = useState<string | null>(null);
   const askDuplicate = async (ids: string[], keep: () => void) => {
     if (!ids.length || checkingPixel) return;
@@ -120,6 +120,15 @@ export default function CampaignsPage() {
     try { pixels = await loadEntityPixels(ids, level); } finally { setCheckingPixel(null); }
     if (ids.some((id) => needsPixelSwap(pixels[id]))) setSwapAsk({ ids, pixels, keep });
     else keep();
+  };
+  // "Duplicar com outro pixel": escolha manual, mesmo quando o pixel atual já tem API de Conversões
+  const duplicateWithPixel = async (ids: string[]) => {
+    if (!ids.length || checkingPixel) return;
+    setCheckingPixel(ids.length === 1 ? ids[0]! : 'bulk');
+    let pixels: Record<string, EntityPixels | null> = {};
+    try { pixels = await loadEntityPixels(ids, level); } finally { setCheckingPixel(null); }
+    if (!ids.some((id) => pixels[id]?.current.length)) { toast.err(new Error('Não achamos pixel nos conjuntos (a otimização não usa pixel).'), 'Nada para trocar'); return; }
+    setSwapAsk({ ids, pixels, keep: () => {}, manual: true });
   };
   const duplicateSelected = async () => {
     const ids = [...selected];
@@ -218,6 +227,11 @@ export default function CampaignsPage() {
           className="flex h-8 w-8 items-center justify-center rounded-lg bg-primary/10 text-primary ring-1 ring-inset ring-primary/25 transition hover:bg-primary/20 disabled:cursor-not-allowed disabled:opacity-50 [&>svg]:h-4 [&>svg]:w-4">
           <Copy />
         </button>
+        <button type="button" aria-label={`Duplicar ${label} com outro pixel`} title="Duplicar com outro pixel (mesmo post)" disabled={!can}
+          onClick={() => { void duplicateWithPixel([r.id]); }}
+          className="flex h-8 w-8 items-center justify-center rounded-lg bg-surface-2 text-muted ring-1 ring-inset ring-border transition hover:text-fg disabled:cursor-not-allowed disabled:opacity-50 [&>svg]:h-4 [&>svg]:w-4">
+          <Repeat />
+        </button>
         <button type="button" aria-label={`Copiar ${label} para outra conta de anúncio`} title="Copiar para outra conta de anúncio" disabled={!can}
           onClick={() => setCopyIds([r.id])}
           className="flex h-8 w-8 items-center justify-center rounded-lg bg-surface-2 text-muted ring-1 ring-inset ring-border transition hover:text-fg disabled:cursor-not-allowed disabled:opacity-50 [&>svg]:h-4 [&>svg]:w-4">
@@ -238,7 +252,7 @@ export default function CampaignsPage() {
         onDone={() => setSelected(new Set())} />
       <PixelSwapModal open={!!swapAsk} onClose={() => setSwapAsk(null)} ids={swapAsk?.ids ?? []} level={level} pixels={swapAsk?.pixels ?? {}}
         names={Object.fromEntries((q.data?.rows ?? []).map((r) => [r.id, hideNames ? alias(kind, r.name) : r.name]))}
-        onKeep={() => swapAsk?.keep()} onDone={() => setSelected(new Set())} />
+        onKeep={() => swapAsk?.keep()} onDone={() => setSelected(new Set())} manual={!!swapAsk?.manual} />
       <PageHeader title="Campanhas" eyebrow="Meta Ads" description="Gasto da Meta lado a lado com as vendas confirmadas, casadas por UTM."
         actions={<>
           <PeriodPicker period={period} />
@@ -372,6 +386,11 @@ export default function CampaignsPage() {
                         confirmLabel="Duplicar" onConfirm={() => { void askDuplicate([...selected], () => { void duplicateSelected(); }); }}>
                         Duplicar {selected.size > 1 ? `as ${selected.size}` : ''}
                       </ConfirmButton>
+                    )}
+                    {s.can('admin') && !bulk && (
+                      <Button size="sm" icon={<Repeat className="h-4 w-4" />} loading={checkingPixel === 'bulk'} onClick={() => { void duplicateWithPixel([...selected]); }}>
+                        Duplicar com outro pixel
+                      </Button>
                     )}
                     {s.can('admin') && !bulk && (
                       <Button size="sm" icon={<Send className="h-4 w-4" />} onClick={() => setCopyIds([...selected])}>

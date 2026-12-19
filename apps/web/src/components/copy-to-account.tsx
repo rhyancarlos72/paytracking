@@ -176,16 +176,19 @@ export const needsPixelSwap = (p: EntityPixels | null | undefined) => !!p && p.c
  * Pergunta se quer trocar. Trocando, a cópia é recriada na mesma conta com o pixel novo e o MESMO
  * criativo (mesmo post: curtidas e comentários continuam).
  */
-export function PixelSwapModal({ open, onClose, ids, level, pixels, names, onKeep, onDone }: {
+export function PixelSwapModal({ open, onClose, ids, level, pixels, names, onKeep, onDone, manual = false }: {
   open: boolean; onClose: () => void; ids: string[]; level: Level; pixels: Record<string, EntityPixels | null>;
   names?: Record<string, string>; onKeep: () => void; onDone?: () => void;
+  /** aberto pelo botão "Duplicar com outro pixel": troca em todos, para qualquer pixel da conta */
+  manual?: boolean;
 }) {
   const toast = useToast();
   const qc = useQueryClient();
-  const swap = ids.filter((id) => needsPixelSwap(pixels[id]));
+  const swap = ids.filter((id) => (manual ? !!pixels[id]?.current.length : needsPixelSwap(pixels[id])));
   const keep = ids.filter((id) => !swap.includes(id));
-  const currents = [...new Map(swap.flatMap((id) => pixels[id]!.current.filter((c) => !c.capi)).map((c) => [c.id, c])).values()];
-  const options = [...new Map(swap.flatMap((id) => pixels[id]!.options).map((o) => [o.id, o])).values()].filter((o) => o.capi);
+  const currents = [...new Map(swap.flatMap((id) => pixels[id]!.current.filter((c) => manual || !c.capi)).map((c) => [c.id, c])).values()];
+  const options = [...new Map(swap.flatMap((id) => pixels[id]!.options).map((o) => [o.id, o])).values()]
+    .filter((o) => (manual ? !currents.some((c) => c.id === o.id) : o.capi));
   const [pixelId, setPixelId] = useState('');
   const [status, setStatus] = useState<'ACTIVE' | 'PAUSED'>('ACTIVE');
   const [progress, setProgress] = useState<{ done: number; total: number } | null>(null);
@@ -222,10 +225,10 @@ export function PixelSwapModal({ open, onClose, ids, level, pixels, names, onKee
 
   const busy = !!progress;
   return (
-    <Modal open={open} onClose={() => { if (!busy) onClose(); }} title="Trocar o pixel na cópia?"
-      description={<>{swap.length === 1 && ids.length === 1 ? `Est${fem ? 'a' : 'e'} ${one}` : `${swap.length} de ${ids.length} ${many}`} usa{swap.length === 1 ? '' : 'm'} o pixel <b>{currents.map((c) => c.name).join(', ')}</b>, que não tem API de Conversões na PayTracking. Sem ela, a Meta recebe menos compras e otimiza pior.</>}
+    <Modal open={open} onClose={() => { if (!busy) onClose(); }} title={manual ? 'Duplicar com outro pixel' : 'Trocar o pixel na cópia?'}
+      description={manual ? <>Pixel atual: <b>{currents.map((c) => c.name).join(', ') || '—'}</b>. Escolha o pixel que a cópia vai usar.</> : <>{swap.length === 1 && ids.length === 1 ? `Est${fem ? 'a' : 'e'} ${one}` : `${swap.length} de ${ids.length} ${many}`} usa{swap.length === 1 ? '' : 'm'} o pixel <b>{currents.map((c) => c.name).join(', ')}</b>, que não tem API de Conversões na PayTracking. Sem ela, a Meta recebe menos compras e otimiza pior.</>}
       footer={<>
-        <Button onClick={() => { onClose(); onKeep(); }} disabled={busy}>Manter o pixel e duplicar</Button>
+        {manual ? <Button onClick={onClose} disabled={busy}>Cancelar</Button> : <Button onClick={() => { onClose(); onKeep(); }} disabled={busy}>Manter o pixel e duplicar</Button>}
         <Button variant="primary" loading={busy} disabled={!pixelId || busy} onClick={() => { void run(); }}>
           {progress ? `Duplicando ${Math.min(progress.done + 1, progress.total)} de ${progress.total}…` : 'Trocar pixel e duplicar'}
         </Button>
@@ -234,7 +237,7 @@ export function PixelSwapModal({ open, onClose, ids, level, pixels, names, onKee
         <label className="block">
           <span className="mb-1.5 block text-[13px] font-semibold">Pixel da cópia</span>
           <select className="input h-11 w-full cursor-pointer" value={pixelId} onChange={(e) => setPixelId(e.target.value)} disabled={busy}>
-            {options.map((o) => <option key={o.id} value={o.id}>{o.name} · {o.id} · com API de Conversões</option>)}
+            {options.map((o) => <option key={o.id} value={o.id}>{o.name} · {o.id}{o.capi ? ' · com API de Conversões' : ' · sem API de Conversões'}</option>)}
           </select>
         </label>
         <div>
