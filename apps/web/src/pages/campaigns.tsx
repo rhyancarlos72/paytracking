@@ -1,11 +1,12 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import clsx from 'clsx';
-import { ArrowDown, ArrowUp, ArrowUpDown, CircleDollarSign, Clock, Copy, Flame, Info, Megaphone, MousePointerClick, Pause, Pencil, Play, RefreshCw, Search, ShoppingBag, Target, TrendingDown, TrendingUp, Trophy, Wallet, X } from 'lucide-react';
+import { ArrowDown, ArrowUp, ArrowUpDown, CircleDollarSign, Clock, Copy, Flame, Info, Megaphone, MousePointerClick, Pause, Pencil, Play, RefreshCw, Search, Send, ShoppingBag, Target, TrendingDown, TrendingUp, Trophy, Wallet, X } from 'lucide-react';
 import { useMemo, useRef, useState, type ReactNode } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { PeriodPicker, usePeriod } from '../components/period';
 import { PageHeader } from '../components/shell';
 import { useToast } from '../components/toast';
+import { CopyToAccountModal } from '../components/copy-to-account';
 import { Badge, Button, Callout, Card, ConfirmButton, EmptyState, ErrorState, Input, Segmented, Skeleton } from '../components/ui';
 import { get, post, qs } from '../lib/api';
 import { exponent, int, minorToNumber, money, pct, ratio } from '../lib/format';
@@ -107,6 +108,8 @@ export default function CampaignsPage() {
 
   // duplicar várias de uma vez: uma por vez na Meta (evita bloqueio por excesso de pedidos), com progresso
   const [bulk, setBulk] = useState<{ done: number; total: number } | null>(null);
+  // copiar para outra conta de anúncio: ids escolhidos (linha ou seleção)
+  const [copyIds, setCopyIds] = useState<string[] | null>(null);
   const duplicateSelected = async () => {
     const ids = [...selected];
     if (!ids.length || bulk) return;
@@ -204,6 +207,11 @@ export default function CampaignsPage() {
           className="flex h-8 w-8 items-center justify-center rounded-lg bg-primary/10 text-primary ring-1 ring-inset ring-primary/25 transition hover:bg-primary/20 disabled:cursor-not-allowed disabled:opacity-50 [&>svg]:h-4 [&>svg]:w-4">
           <Copy />
         </button>
+        <button type="button" aria-label={`Copiar ${label} para outra conta de anúncio`} title="Copiar para outra conta de anúncio" disabled={!can}
+          onClick={() => setCopyIds([r.id])}
+          className="flex h-8 w-8 items-center justify-center rounded-lg bg-surface-2 text-muted ring-1 ring-inset ring-border transition hover:text-fg disabled:cursor-not-allowed disabled:opacity-50 [&>svg]:h-4 [&>svg]:w-4">
+          <Send />
+        </button>
       </div>
     );
   };
@@ -214,6 +222,9 @@ export default function CampaignsPage() {
 
   return (
     <>
+      <CopyToAccountModal open={!!copyIds} onClose={() => setCopyIds(null)} ids={copyIds ?? []} level={level}
+        names={Object.fromEntries((q.data?.rows ?? []).map((r) => [r.id, hideNames ? alias(kind, r.name) : r.name]))}
+        onDone={() => setSelected(new Set())} />
       <PageHeader title="Campanhas" eyebrow="Meta Ads" description="Gasto da Meta lado a lado com as vendas confirmadas, casadas por UTM."
         actions={<>
           <PeriodPicker period={period} />
@@ -347,6 +358,11 @@ export default function CampaignsPage() {
                         confirmLabel="Duplicar" onConfirm={() => { void duplicateSelected(); }}>
                         Duplicar {selected.size > 1 ? `as ${selected.size}` : ''}
                       </ConfirmButton>
+                    )}
+                    {s.can('admin') && !bulk && (
+                      <Button size="sm" icon={<Send className="h-4 w-4" />} onClick={() => setCopyIds([...selected])}>
+                        Copiar para outra conta
+                      </Button>
                     )}
                     {level === 'campaign' && !bulk && (
                       <Button size="sm" onClick={() => { const n = new URLSearchParams(sp); n.set('nivel', 'adset'); n.set('campanhas', [...selected].join(',')); setSp(n); setSelected(new Set()); }}>

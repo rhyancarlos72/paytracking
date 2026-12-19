@@ -11,6 +11,7 @@ import { audit } from '../orgs/routes.js';
 import { FxTable } from '../fx/service.js';
 import { resolveAlert } from '../capi/outbox.js';
 import { exchangeCode, MetaApiError, MetaClient, metaAuthUrl, metaRedirectUri, normalizeAccountId } from './client.js';
+import { CrossAccountCopier, crossAccountHint, type CopyResult } from './cross-account.js';
 import { entities, getConnection, handleMetaError, invalidateCache, invalidateEntities, metaMoneyToMinor, patchEntity } from './service.js';
 
 export const periodQuery = z.object({
@@ -184,6 +185,40 @@ export function metaRoutes(app: FastifyInstance, ctx: Ctx) {
     try { res = await conn.client.duplicate(id, type); } catch (e) { metaError(e); }
     await invalidateEntities(ctx, a.org.id); // a cópia precisa aparecer: só as listas voltam a vir da Meta
     await audit(ctx, a.org.id, a.user.id, 'meta.duplicated', id, { type, newId: res!.newId, adsets: res!.adsets, ads: res!.ads, failed: res!.failed });
+    return { ok: true, ...res! };
+  });
+
+  /** Copiar para OUTRA conta de anúncios (outra conta ou BM a que quem conectou o Facebook tem acesso). */
+  app.post('/v1/meta/entities/:id/copy-to-account', async (req) => {
+    const a = requireRole(req, 'admin');
+    const { id } = parse(entityParams, req.params);
+    const b = parse(z.object({
+      type: z.enum(['campaign', 'adset', 'ad']),
+      accountId: z.string().trim().transform((v) => v.replace(/^act_/, '').replace(/\D+/g, '')).pipe(z.string().min(3).max(30)),
+      status: z.enum(['ACTIVE', 'PAUSED']).default('PAUSED'),
+    }), req.body);
+    const conn = await client(a.org.id);
+    let res: CopyResult | undefined;
+    try {
+      const accounts: any[] = await conn.client.adAccounts();
+      const target = accounts.find((x) => normalizeAccountId(String(x.account_id)).replace(/\D+/g, '') === b.accountId);
+      if (!target) throw badRequest('Conta de destino não encontrada entre as contas que o seu Facebook acessa.');
+      const src = await conn.client.get(`/${id}`, { fields: 'account_id' });
+      const sourceAccount = String(src?.account_id ?? '').replace(/\D+/g, '');
+      if (!sourceAccount) throw badRequest('Não foi possível identificar a conta de origem.');
+      if (sourceAccount === b.accountId) throw badRequest('A conta de destino é a mesma de origem: use o botão Duplicar.');
+      const srcAcc = accounts.find((x) => String(x.account_id).replace(/\D+/g, '') === sourceAccount);
+      const srcCur = String(srcAcc?.currency ?? conn.accountCurrency ?? '');
+      if (srcCur && target.currency && srcCur !== target.currency) {
+        throw badRequest(`A conta de destino usa ${target.currency} e a de origem ${srcCur}: os orçamentos não podem ser copiados entre moedas diferentes.`);
+      }
+      if (Number(target.account_status) !== 1) throw badRequest('A conta de destino não está ativa na Meta (desativada ou com pendência de pagamento).');
+      res = await new CrossAccountCopier(conn.client, b.accountId, sourceAccount, b.status).run(id, b.type);
+    } catch (e) {
+      if (e instanceof MetaApiError) metaError(new MetaApiError(crossAccountHint(e.message), e.code, e.httpStatus, e.fbtraceId));
+      throw e;
+    }
+    await audit(ctx, a.org.id, a.user.id, 'meta.copied_to_account', id, { type: b.type, target: b.accountId, newId: res!.newId, adsets: res!.adsets, ads: res!.ads, failed: res!.failed });
     return { ok: true, ...res! };
   });
 
