@@ -199,6 +199,44 @@ export function metaRoutes(app: FastifyInstance, ctx: Ctx) {
   });
 
   /** Copiar para OUTRA conta de anúncios (outra conta ou BM a que quem conectou o Facebook tem acesso). */
+  /**
+   * Pixel(s) usados por uma campanha/conjunto/anúncio e os pixels da conta (de destino, se informada),
+   * marcando quais têm API de Conversões configurada na PayTracking. Usado para oferecer a troca de pixel
+   * ao duplicar quando o pixel atual não tem API de Conversões.
+   */
+  app.get('/v1/meta/entities/:id/pixels', async (req) => {
+    const a = requireRole(req, 'admin');
+    const { id } = parse(entityParams, req.params);
+    const q = parse(z.object({
+      type: z.enum(['campaign', 'adset', 'ad']),
+      accountId: z.string().trim().transform((v) => v.replace(/^act_/, '').replace(/\D+/g, '')).pipe(z.string().min(3).max(30)).optional(),
+    }), req.query);
+    const conn = await client(a.org.id);
+    const known = await ctx.db.query<{ meta_pixel_id: string; name: string; capi: boolean }>(
+      `SELECT meta_pixel_id, name, (capi_token_enc IS NOT NULL AND active) AS capi FROM pixels WHERE org_id = $1`, [a.org.id]);
+    const capi = new Map(known.rows.map((r) => [r.meta_pixel_id, r]));
+    try {
+      const src = await conn.client.get(`/${id}`, { fields: 'account_id' });
+      const account = q.accountId ?? String(src?.account_id ?? '').replace(/\D+/g, '');
+      let adsets: any[];
+      if (q.type === 'campaign') adsets = await conn.client.getAll(`/${id}/adsets`, { fields: 'promoted_object,effective_status', limit: '100' }, 3);
+      else if (q.type === 'adset') adsets = [await conn.client.get(`/${id}`, { fields: 'promoted_object' })];
+      else { const ad = await conn.client.get(`/${id}`, { fields: 'adset{promoted_object}' }); adsets = [ad?.adset ?? {}]; }
+      const used = [...new Set(adsets.map((s) => String(s?.promoted_object?.pixel_id ?? '')).filter(Boolean))];
+      const list: any[] = await conn.client.getAll(`/act_${account}/adspixels`, { fields: 'id,name', limit: '200' }, 3);
+      const names = new Map(list.map((x) => [String(x.id), String(x.name ?? '')]));
+      const info = (pid: string) => ({ id: pid, name: capi.get(pid)?.name ?? names.get(pid) ?? pid, capi: !!capi.get(pid)?.capi, inAccount: names.has(pid) });
+      return {
+        accountId: account,
+        current: used.map(info),
+        options: list.map((x) => info(String(x.id))).sort((x, y) => Number(y.capi) - Number(x.capi) || x.name.localeCompare(y.name)),
+      };
+    } catch (e) {
+      if (e instanceof MetaApiError) metaError(e);
+      throw e;
+    }
+  });
+
   app.post('/v1/meta/entities/:id/copy-to-account', async (req) => {
     const a = requireRole(req, 'admin');
     const { id } = parse(entityParams, req.params);
@@ -206,6 +244,8 @@ export function metaRoutes(app: FastifyInstance, ctx: Ctx) {
       type: z.enum(['campaign', 'adset', 'ad']),
       accountId: z.string().trim().transform((v) => v.replace(/^act_/, '').replace(/\D+/g, '')).pipe(z.string().min(3).max(30)),
       status: z.enum(['ACTIVE', 'PAUSED']).default('PAUSED'),
+      /** Trocar o pixel dos conjuntos copiados (ex.: pixel sem API de Conversões → pixel com). */
+      pixelId: z.string().trim().regex(/^\d{6,32}$/).optional(),
     }), req.body);
     const conn = await client(a.org.id);
     let res: CopyResult | undefined;
@@ -216,7 +256,11 @@ export function metaRoutes(app: FastifyInstance, ctx: Ctx) {
       const src = await conn.client.get(`/${id}`, { fields: 'account_id' });
       const sourceAccount = String(src?.account_id ?? '').replace(/\D+/g, '');
       if (!sourceAccount) throw badRequest('Não foi possível identificar a conta de origem.');
-      if (sourceAccount === b.accountId) throw badRequest('A conta de destino é a mesma de origem: use o botão Duplicar.');
+      if (sourceAccount === b.accountId && !b.pixelId) throw badRequest('A conta de destino é a mesma de origem: use o botão Duplicar.');
+      if (b.pixelId) {
+        const px: any[] = await conn.client.getAll(`/act_${b.accountId}/adspixels`, { fields: 'id', limit: '200' }, 3);
+        if (!px.some((x) => String(x.id) === b.pixelId)) throw badRequest('Esse pixel não está liberado para a conta de anúncio. Compartilhe-o com a conta no Gerenciador de Negócios (Fontes de dados → Pixels → Atribuir ativos).');
+      }
       const srcAcc = accounts.find((x) => String(x.account_id).replace(/\D+/g, '') === sourceAccount);
       const srcCur = String(srcAcc?.currency ?? conn.accountCurrency ?? '');
       if (Number(target.account_status) !== 1) throw badRequest('A conta de destino não está ativa na Meta (desativada ou com pendência de pagamento).');
@@ -230,12 +274,12 @@ export function metaRoutes(app: FastifyInstance, ctx: Ctx) {
         if (!q) throw badRequest(`Não há cotação de ${srcCur} para ${tgtCur} agora para converter os orçamentos. Tente de novo em alguns minutos.`);
         fx = { from: srcCur, to: tgtCur, rate: q.rate, rateDate: q.rateDate };
       }
-      res = await new CrossAccountCopier(conn.client, b.accountId, sourceAccount, b.status, 5000, fx).run(id, b.type);
+      res = await new CrossAccountCopier(conn.client, b.accountId, sourceAccount, b.status, 5000, fx, b.pixelId ?? null).run(id, b.type);
     } catch (e) {
       if (e instanceof MetaApiError) metaError(new MetaApiError(crossAccountHint(e.message), e.code, e.httpStatus, e.fbtraceId));
       throw e;
     }
-    await audit(ctx, a.org.id, a.user.id, 'meta.copied_to_account', id, { type: b.type, target: b.accountId, newId: res!.newId, adsets: res!.adsets, ads: res!.ads, failed: res!.failed, fx: res!.fx ? { from: res!.fx.from, to: res!.fx.to, rate: res!.fx.rate } : undefined });
+    await audit(ctx, a.org.id, a.user.id, 'meta.copied_to_account', id, { type: b.type, target: b.accountId, newId: res!.newId, adsets: res!.adsets, ads: res!.ads, failed: res!.failed, pixelId: b.pixelId, fx: res!.fx ? { from: res!.fx.from, to: res!.fx.to, rate: res!.fx.rate } : undefined });
     return { ok: true, ...res! };
   });
 

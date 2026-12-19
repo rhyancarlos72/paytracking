@@ -6,7 +6,7 @@ import { Link, useSearchParams } from 'react-router-dom';
 import { PeriodPicker, usePeriod } from '../components/period';
 import { PageHeader } from '../components/shell';
 import { useToast } from '../components/toast';
-import { CopyToAccountModal } from '../components/copy-to-account';
+import { CopyToAccountModal, loadEntityPixels, needsPixelSwap, PixelSwapModal, type EntityPixels } from '../components/copy-to-account';
 import { Badge, Button, Callout, Card, ConfirmButton, EmptyState, ErrorState, Input, Segmented, Skeleton } from '../components/ui';
 import { get, post, qs } from '../lib/api';
 import { exponent, int, minorToNumber, money, pct, ratio } from '../lib/format';
@@ -110,6 +110,17 @@ export default function CampaignsPage() {
   const [bulk, setBulk] = useState<{ done: number; total: number } | null>(null);
   // copiar para outra conta de anúncio: ids escolhidos (linha ou seleção)
   const [copyIds, setCopyIds] = useState<string[] | null>(null);
+  // duplicar: se o pixel não tem API de Conversões, pergunta se quer trocar antes
+  const [swapAsk, setSwapAsk] = useState<{ ids: string[]; pixels: Record<string, EntityPixels | null>; keep: () => void } | null>(null);
+  const [checkingPixel, setCheckingPixel] = useState<string | null>(null);
+  const askDuplicate = async (ids: string[], keep: () => void) => {
+    if (!ids.length || checkingPixel) return;
+    setCheckingPixel(ids.length === 1 ? ids[0]! : 'bulk');
+    let pixels: Record<string, EntityPixels | null> = {};
+    try { pixels = await loadEntityPixels(ids, level); } finally { setCheckingPixel(null); }
+    if (ids.some((id) => needsPixelSwap(pixels[id]))) setSwapAsk({ ids, pixels, keep });
+    else keep();
+  };
   const duplicateSelected = async () => {
     const ids = [...selected];
     if (!ids.length || bulk) return;
@@ -193,7 +204,7 @@ export default function CampaignsPage() {
   };
   const actions = (r: Row, active: boolean) => {
     const label = hideNames ? alias(kind, r.name) : r.name;
-    const can = s.can('admin') && busyId !== r.id && !bulk;
+    const can = s.can('admin') && busyId !== r.id && !bulk && !checkingPixel;
     return (
       <div className="inline-flex shrink-0 gap-1">
         <button type="button" aria-label={`${active ? 'Pausar' : 'Ativar'} ${label}`} title={active ? 'Pausar' : 'Ativar'} disabled={!can}
@@ -203,7 +214,7 @@ export default function CampaignsPage() {
           {active ? <Pause /> : <Play />}
         </button>
         <button type="button" aria-label={`Duplicar ${label}`} title="Duplicar (a cópia já nasce ativa)" disabled={!can}
-          onClick={() => act.mutate({ id: r.id, path: 'duplicate', body: { type: level } })}
+          onClick={() => { void askDuplicate([r.id], () => act.mutate({ id: r.id, path: 'duplicate', body: { type: level } })); }}
           className="flex h-8 w-8 items-center justify-center rounded-lg bg-primary/10 text-primary ring-1 ring-inset ring-primary/25 transition hover:bg-primary/20 disabled:cursor-not-allowed disabled:opacity-50 [&>svg]:h-4 [&>svg]:w-4">
           <Copy />
         </button>
@@ -225,6 +236,9 @@ export default function CampaignsPage() {
       <CopyToAccountModal open={!!copyIds} onClose={() => setCopyIds(null)} ids={copyIds ?? []} level={level}
         names={Object.fromEntries((q.data?.rows ?? []).map((r) => [r.id, hideNames ? alias(kind, r.name) : r.name]))}
         onDone={() => setSelected(new Set())} />
+      <PixelSwapModal open={!!swapAsk} onClose={() => setSwapAsk(null)} ids={swapAsk?.ids ?? []} level={level} pixels={swapAsk?.pixels ?? {}}
+        names={Object.fromEntries((q.data?.rows ?? []).map((r) => [r.id, hideNames ? alias(kind, r.name) : r.name]))}
+        onKeep={() => swapAsk?.keep()} onDone={() => setSelected(new Set())} />
       <PageHeader title="Campanhas" eyebrow="Meta Ads" description="Gasto da Meta lado a lado com as vendas confirmadas, casadas por UTM."
         actions={<>
           <PeriodPicker period={period} />
@@ -350,12 +364,12 @@ export default function CampaignsPage() {
                   <div className="flex w-full flex-wrap items-center gap-2 rounded-xl border border-primary/30 bg-primary/5 px-3 py-2 md:w-auto">
                     <span className="text-[13px] font-semibold">{bulk ? `Duplicando ${bulk.done + 1 > bulk.total ? bulk.total : bulk.done + 1} de ${bulk.total}…` : `${int(selected.size)} selecionad${fem ? 'a' : 'o'}(s)`}</span>
                     {s.can('admin') && (
-                      <ConfirmButton size="sm" variant="primary" icon={<Copy className="h-4 w-4" />} loading={!!bulk} disabled={!!bulk}
+                      <ConfirmButton size="sm" variant="primary" icon={<Copy className="h-4 w-4" />} loading={!!bulk || checkingPixel === 'bulk'} disabled={!!bulk || !!checkingPixel}
                         title={`Duplicar ${selected.size} ${noun(selected.size)}?`}
                         description={level === 'ad'
                           ? 'Cada anúncio ganha uma cópia no mesmo conjunto, com o mesmo post (curtidas e comentários juntos). As cópias já nascem ativas.'
                           : `Cada ${noun(1)} ganha uma cópia com os mesmos ${level === 'campaign' ? 'conjuntos e anúncios' : 'anúncios'}. As cópias já nascem ativas e começam a gastar.`}
-                        confirmLabel="Duplicar" onConfirm={() => { void duplicateSelected(); }}>
+                        confirmLabel="Duplicar" onConfirm={() => { void askDuplicate([...selected], () => { void duplicateSelected(); }); }}>
                         Duplicar {selected.size > 1 ? `as ${selected.size}` : ''}
                       </ConfirmButton>
                     )}

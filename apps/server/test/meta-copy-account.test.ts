@@ -31,19 +31,21 @@ async function scenario(extra: (c: Call) => Response | null = () => null) {
       { account_id: '444', name: 'Desativada', currency: 'BRL', account_status: 2 },
     ] });
     if (method === 'GET' && fields === 'account_id') return json(200, { account_id: '111' });
+    if (/^\/act_(111|222)\/adspixels$/.test(path)) return json(200, { data: [{ id: '7770001', name: 'Pixel Inglês' }, { id: '8880001', name: 'Pixel Etiquetas' }] });
+    if (path === '/12020000009001/adsets' && fields.startsWith('promoted_object')) return json(200, { data: [{ promoted_object: { pixel_id: '7770001', custom_event_type: 'PURCHASE' }, effective_status: 'ACTIVE' }] });
     // campanha CBO com 2 conjuntos (1 arquivado)
     if (path === '/12020000009001' && method === 'GET') return json(200, { name: 'Etiqueta CBO', objective: 'OUTCOME_SALES', buying_type: 'AUCTION', special_ad_categories: [], bid_strategy: 'LOWEST_COST_WITHOUT_CAP', daily_budget: '10000', status: 'ACTIVE', account_id: '111' });
     if (path === '/12020000009001/adsets') return json(200, { data: [{ id: '12020000008001', effective_status: 'ACTIVE' }, { id: '12020000008002', effective_status: 'ARCHIVED' }] });
     if (path === '/12020000008001' && method === 'GET') return json(200, { name: 'Conj 1', campaign_id: '12020000009001', optimization_goal: 'OFFSITE_CONVERSIONS', billing_event: 'IMPRESSIONS', daily_budget: '5000',
-      targeting: { geo_locations: { countries: ['BR'] }, custom_audiences: [{ id: '55' }] }, promoted_object: { pixel_id: '777', custom_event_type: 'PURCHASE' }, status: 'ACTIVE', effective_status: 'ACTIVE' });
+      targeting: { geo_locations: { countries: ['BR'] }, custom_audiences: [{ id: '55' }] }, promoted_object: { pixel_id: '7770001', custom_event_type: 'PURCHASE' }, status: 'ACTIVE', effective_status: 'ACTIVE' });
     if (path === '/12020000008001/ads') return json(200, { data: [
       { id: '12020000007001', name: 'Vídeo 1', status: 'ACTIVE', effective_status: 'ACTIVE', creative: { id: 'c1', name: 'cr1', effective_object_story_id: '100_200', url_tags: 'utm_source=FB' } },
       { id: '12020000007002', name: 'Velho', status: 'PAUSED', effective_status: 'DELETED', creative: { id: 'c2' } },
     ] });
-    if (/^\/act_(222|333)\/campaigns$/.test(path)) return json(200, { id: `NC${++seq}` });
-    if (/^\/act_(222|333)\/adsets$/.test(path)) return JSON.parse(p.get('targeting')!).custom_audiences ? json(400, { error: { code: 100, message: 'Invalid custom audience' } }) : json(200, { id: `NS${++seq}` });
-    if (/^\/act_(222|333)\/adcreatives$/.test(path)) return json(200, { id: `NCR${++seq}` });
-    if (/^\/act_(222|333)\/ads$/.test(path)) return json(200, { id: `NA${++seq}` });
+    if (/^\/act_(111|222|333)\/campaigns$/.test(path)) return json(200, { id: `NC${++seq}` });
+    if (/^\/act_(111|222|333)\/adsets$/.test(path)) return JSON.parse(p.get('targeting')!).custom_audiences ? json(400, { error: { code: 100, message: 'Invalid custom audience' } }) : json(200, { id: `NS${++seq}` });
+    if (/^\/act_(111|222|333)\/adcreatives$/.test(path)) return json(200, { id: `NCR${++seq}` });
+    if (/^\/act_(111|222|333)\/ads$/.test(path)) return json(200, { id: `NA${++seq}` });
     return json(404, { error: { message: `não mockado ${method} ${path}` } });
   });
   return { acc, calls };
@@ -60,7 +62,7 @@ describe('copiar para outra conta de anúncios', () => {
     expect([camp.get('status'), camp.get('daily_budget'), camp.get('objective'), camp.get('name')]).toEqual(['PAUSED', '10000', 'OUTCOME_SALES', 'Etiqueta CBO']);
     const adsetOk = calls.filter((c) => c.path === '/act_222/adsets').at(-1)!.p;
     expect(adsetOk.get('daily_budget')).toBeNull(); // orçamento está na campanha (CBO)
-    expect(JSON.parse(adsetOk.get('promoted_object')!)).toEqual({ pixel_id: '777', custom_event_type: 'PURCHASE' });
+    expect(JSON.parse(adsetOk.get('promoted_object')!)).toEqual({ pixel_id: '7770001', custom_event_type: 'PURCHASE' });
     expect(adsetOk.get('campaign_id')).toMatch(/^NC/);
     const cr = calls.find((c) => c.path === '/act_222/adcreatives')!.p;
     expect([cr.get('object_story_id'), cr.get('url_tags')]).toEqual(['100_200', 'utm_source=FB']);
@@ -139,5 +141,29 @@ describe('copiar para outra conta de anúncios', () => {
     expect(convertMetaMoney('1000', 'BRL', 'CLP', '170')).toBe('1700'); // R$10 → CLP 1700 (sem centavos)
     expect(convertMetaMoney('5000', 'CLP', 'BRL', '0.0059')).toBe('2950'); // CLP 5000 → R$29,50
     expect(convertMetaMoney('1', 'BRL', 'USD', '0.0001')).toBe('1'); // nunca zero
+  });
+
+  it('duplicar trocando o pixel (mesma conta): conjunto com o pixel novo e o MESMO criativo/post', async () => {
+    const { acc, calls } = await scenario();
+    const r = await acc.client.post('/v1/meta/entities/12020000009001/copy-to-account', { type: 'campaign', accountId: '111', pixelId: '8880001', status: 'ACTIVE' });
+    expect(r.status).toBe(200);
+    expect(r.data).toMatchObject({ adsets: 1, ads: 1, failed: 0 });
+    const adset = calls.filter((c) => c.path === '/act_111/adsets').at(-1)!.p;
+    expect(JSON.parse(adset.get('promoted_object')!)).toEqual({ pixel_id: '8880001', custom_event_type: 'PURCHASE' });
+    expect(calls.some((c) => c.path === '/act_111/adcreatives')).toBe(false); // reaproveita o criativo (mesmo post)
+    expect(JSON.parse(calls.find((c) => c.path === '/act_111/ads')!.p.get('creative')!)).toEqual({ creative_id: 'c1' });
+    expect(calls.find((c) => c.path === '/act_111/campaigns')!.p.get('status')).toBe('ACTIVE');
+    // pixel fora da conta é recusado; mesma conta sem pixel continua pedindo o botão Duplicar
+    expect((await acc.client.post('/v1/meta/entities/12020000009001/copy-to-account', { type: 'campaign', accountId: '111', pixelId: '999999' })).data.error.message).toMatch(/não está liberado/);
+    expect((await acc.client.post('/v1/meta/entities/12020000009001/copy-to-account', { type: 'campaign', accountId: '111' })).data.error.message).toMatch(/Duplicar/);
+  });
+
+  it('pixels: mostra o pixel atual e quais têm API de Conversões na PayTracking', async () => {
+    const { acc } = await scenario();
+    await env.db.query(`INSERT INTO pixels(org_id, name, meta_pixel_id, capi_token_enc, public_key) VALUES ($1, 'Etiquetas', '8880001', $2, 'pk_x_' || md5(random()::text))`, [acc.orgId, env.ctx.box.encrypt('T')]);
+    const r = await acc.client.get('/v1/meta/entities/12020000009001/pixels?type=campaign');
+    expect(r.status).toBe(200);
+    expect(r.data.current).toEqual([{ id: '7770001', name: 'Pixel Inglês', capi: false, inAccount: true }]);
+    expect(r.data.options[0]).toMatchObject({ id: '8880001', name: 'Etiquetas', capi: true });
   });
 });

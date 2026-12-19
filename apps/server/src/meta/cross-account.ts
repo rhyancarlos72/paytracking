@@ -63,7 +63,7 @@ export class CrossAccountCopier {
   private readonly videos = new Map<string, string>();
   private readonly out: CopyResult;
 
-  constructor(private readonly c: MetaClient, private readonly target: string, private readonly sourceAccount: string, private readonly topStatus: 'ACTIVE' | 'PAUSED', private readonly pollMs = 5000, private readonly fx: MoneyConverter | null = null) {
+  constructor(private readonly c: MetaClient, private readonly target: string, private readonly sourceAccount: string, private readonly topStatus: 'ACTIVE' | 'PAUSED', private readonly pollMs = 5000, private readonly fx: MoneyConverter | null = null, private readonly pixelId: string | null = null) {
     this.out = { newId: '', campaignId: '', adsets: 0, ads: 0, failed: 0, firstError: null, warnings: [], targetAccountId: target };
     if (fx) this.out.fx = { ...fx, examples: [] };
   }
@@ -78,6 +78,21 @@ export class CrossAccountCopier {
   }
 
   private act() { return `/act_${this.target}`; }
+  /** Mesma conta (ex.: duplicar trocando o pixel): imagens e vídeos já pertencem a ela. */
+  private sameAccount() { return this.target === this.sourceAccount; }
+
+  /** Objeto promovido do conjunto, trocando o pixel quando pedido. */
+  private promoted(po: any): any {
+    if (!po || !this.pixelId || !po.pixel_id) return po;
+    const out = { ...po, pixel_id: this.pixelId };
+    if (out.custom_conversion_id) {
+      // conversão personalizada pertence ao pixel antigo: otimiza pelo evento padrão no pixel novo
+      delete out.custom_conversion_id;
+      out.custom_event_type ??= 'PURCHASE';
+      this.warn('Conversões personalizadas são do pixel antigo: os conjuntos copiados otimizam pelo evento padrão (Compra) no pixel novo.');
+    }
+    return out;
+  }
   private fail(e: unknown) { this.out.failed++; this.out.firstError ??= crossAccountHint((e as Error).message); }
   private warn(w: string) { if (!this.out.warnings.includes(w)) this.out.warnings.push(w); }
 
@@ -162,7 +177,7 @@ export class CrossAccountCopier {
     }
     if (s.bid_amount) p.bid_amount = this.money(s.bid_amount);
     if (s.bid_constraints) p.bid_constraints = json(s.bid_constraints);
-    if (s.promoted_object) p.promoted_object = json(s.promoted_object);
+    if (s.promoted_object) p.promoted_object = json(this.promoted(s.promoted_object));
     if (Array.isArray(s.attribution_spec) && s.attribution_spec.length) p.attribution_spec = json(s.attribution_spec);
     if (s.is_dynamic_creative) p.is_dynamic_creative = 'true';
     if (s.end_time && Date.parse(s.end_time) > Date.now() + 3600_000) p.end_time = String(s.end_time);
@@ -200,6 +215,8 @@ export class CrossAccountCopier {
     if (cr.url_tags) base.url_tags = String(cr.url_tags);
     // 1º: o mesmo post (mantém curtidas/comentários). Criativo dinâmico (asset_feed_spec) não tem post fixo.
     const story = cr.effective_object_story_id ?? cr.object_story_id;
+    // mesma conta (ex.: só trocando o pixel): reaproveita o próprio criativo — mesmo post, curtidas e comentários
+    if (this.sameAccount() && cr.id) return String(cr.id);
     if (story && !cr.asset_feed_spec) {
       try {
         const r = await this.c.post(`${this.act()}/adcreatives`, { ...base, object_story_id: String(story) });
@@ -211,8 +228,9 @@ export class CrossAccountCopier {
     }
     if (!cr.object_story_spec && !cr.asset_feed_spec) throw new MetaApiError('O criativo deste anúncio não pode ser copiado para outra conta (sem post nem especificação de criativo).', null, 0);
     const p: Record<string, string> = { ...base };
-    if (cr.object_story_spec) p.object_story_spec = json(await this.remapMedia(cr.object_story_spec));
-    if (cr.asset_feed_spec) p.asset_feed_spec = json(await this.remapMedia(cr.asset_feed_spec));
+    const media = (x: any) => (this.sameAccount() ? x : this.remapMedia(x));
+    if (cr.object_story_spec) p.object_story_spec = json(await media(cr.object_story_spec));
+    if (cr.asset_feed_spec) p.asset_feed_spec = json(await media(cr.asset_feed_spec));
     if (cr.degrees_of_freedom_spec) p.degrees_of_freedom_spec = json(cr.degrees_of_freedom_spec);
     const r = await this.c.post(`${this.act()}/adcreatives`, p);
     return String(r.id);
