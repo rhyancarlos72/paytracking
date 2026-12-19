@@ -98616,9 +98616,12 @@ async function monthlySummary(ctx, org, months = 6) {
     const c = fx.convert(metaMoneyToMinor(d.spend, meta3.currency), meta3.currency, org.reporting_currency, d.date);
     if (c.converted) spendByDay.set(d.date, c.amountMinor);
   }
+  const firstQ = await ctx.db.query(`SELECT min(approved_at) AS at FROM payments WHERE org_id = $1 AND status = 'approved'`, [org.id]);
+  const firstSale = firstQ.rows[0]?.at ? localDate(firstQ.rows[0].at, org.timezone) : null;
   const rows = starts.map((start, i) => {
     const partial2 = i === starts.length - 1;
     const end = partial2 ? today : addDays(starts[i + 1], -1);
+    const tracking = !firstSale || firstSale > end ? "none" : firstSale.slice(0, 7) === start.slice(0, 7) && Number(firstSale.slice(8)) > 3 ? "started" : "full";
     let count = 0;
     let revenue = 0n;
     let net8 = 0n;
@@ -98637,6 +98640,7 @@ async function monthlySummary(ctx, org, months = 6) {
       since: start,
       until: end,
       partial: partial2,
+      tracking,
       days: diffDays(start, end) + 1,
       sales: count,
       revenueMinor: revenue,
@@ -98646,7 +98650,7 @@ async function monthlySummary(ctx, org, months = 6) {
       roas: meta3 && spend > 0n ? Number(revenue) / Number(spend) : null
     };
   });
-  const closed = rows.filter((r) => !r.partial && r.sales > 0);
+  const closed = rows.filter((r) => !r.partial && r.tracking === "full" && r.sales > 0);
   const avg = (pick3) => {
     const v = closed.map(pick3).filter((x) => x !== null);
     return v.length ? v.reduce((a, b) => a + b, 0n) / BigInt(v.length) : null;
@@ -98656,7 +98660,8 @@ async function monthlySummary(ctx, org, months = 6) {
     orgName: org.name,
     metaConnected: !!meta3,
     feeEstimatePct: (org.fee_estimate_bp ?? 0) / 100,
-    months: rows,
+    months: rows.filter((r) => r.tracking !== "none" || r.partial),
+    firstSale,
     closedMonths: closed.length,
     avgRevenueMinor: avg((r) => r.revenueMinor),
     avgProfitMinor: avg((r) => r.profitMinor),
