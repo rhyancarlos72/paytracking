@@ -98599,6 +98599,68 @@ async function dashboard(ctx, org, q) {
     openAlerts: alerts.rows[0]?.n ?? 0
   };
 }
+async function monthlySummary(ctx, org, months = 6) {
+  const n = Math.min(Math.max(Math.trunc(months) || 6, 2), 13);
+  const today = localDate(ctx.now(), org.timezone);
+  const starts = [today.slice(0, 8) + "01"];
+  while (starts.length < n) starts.unshift(addDays(starts[0], -1).slice(0, 8) + "01");
+  const since = starts[0];
+  const w = reportWindow("custom", org.timezone, { now: ctx.now(), since, until: today });
+  const meta3 = await accountDaily(ctx, org.id, since, today).catch(() => null);
+  const fx = await FxTable.loadFor(ctx, [org.reporting_currency, ...await currenciesInUse(ctx, org.id), meta3?.currency ?? ""], since, today);
+  const sales = await salesBuckets(ctx, org, w, {}, fx, "approved_at", `status = 'approved'`);
+  const spendByDay = /* @__PURE__ */ new Map();
+  for (const d of meta3?.days ?? []) {
+    const c = fx.convert(metaMoneyToMinor(d.spend, meta3.currency), meta3.currency, org.reporting_currency, d.date);
+    if (c.converted) spendByDay.set(d.date, c.amountMinor);
+  }
+  const rows = starts.map((start, i) => {
+    const partial2 = i === starts.length - 1;
+    const end = partial2 ? today : addDays(starts[i + 1], -1);
+    let count = 0;
+    let revenue = 0n;
+    let net8 = 0n;
+    let spend = 0n;
+    for (const day of eachDay(start, end)) {
+      const b = sales.byDay.get(day);
+      if (b) {
+        count += b.count;
+        revenue += b.amountMinor;
+        net8 += b.netMinor;
+      }
+      spend += spendByDay.get(day) ?? 0n;
+    }
+    return {
+      month: start.slice(0, 7),
+      since: start,
+      until: end,
+      partial: partial2,
+      days: diffDays(start, end) + 1,
+      sales: count,
+      revenueMinor: revenue,
+      netMinor: net8,
+      spendMinor: meta3 ? spend : null,
+      profitMinor: meta3 ? net8 - spend : null,
+      roas: meta3 && spend > 0n ? Number(revenue) / Number(spend) : null
+    };
+  });
+  const closed = rows.filter((r) => !r.partial && r.sales > 0);
+  const avg = (pick3) => {
+    const v = closed.map(pick3).filter((x) => x !== null);
+    return v.length ? v.reduce((a, b) => a + b, 0n) / BigInt(v.length) : null;
+  };
+  return {
+    currency: org.reporting_currency,
+    orgName: org.name,
+    metaConnected: !!meta3,
+    feeEstimatePct: (org.fee_estimate_bp ?? 0) / 100,
+    months: rows,
+    closedMonths: closed.length,
+    avgRevenueMinor: avg((r) => r.revenueMinor),
+    avgProfitMinor: avg((r) => r.profitMinor),
+    avgSpendMinor: avg((r) => r.spendMinor)
+  };
+}
 
 // src/webhooks/recover-utms.ts
 async function recoverPaymentUtms(ctx, orgId) {
@@ -98705,6 +98767,11 @@ function reportRoutes(app, ctx) {
   app.get("/v1/reports/business", async (req) => {
     const a = requireRole(req, "viewer");
     return jsonSafe(await businessSummary(ctx, a.org));
+  });
+  app.get("/v1/reports/monthly", async (req) => {
+    const a = requireRole(req, "viewer");
+    const q = req.query;
+    return jsonSafe(await monthlySummary(ctx, a.org, Number(q.months ?? 6)));
   });
   app.get("/v1/reports/lifetime", async (req) => {
     const a = requireRole(req, "viewer");
