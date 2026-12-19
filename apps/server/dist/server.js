@@ -97575,13 +97575,14 @@ function crossAccountHint(msg2) {
   return msg2;
 }
 var CrossAccountCopier = class {
-  constructor(c, target, sourceAccount, topStatus, pollMs = 5e3, fx = null) {
+  constructor(c, target, sourceAccount, topStatus, pollMs = 5e3, fx = null, pixelId = null) {
     this.c = c;
     this.target = target;
     this.sourceAccount = sourceAccount;
     this.topStatus = topStatus;
     this.pollMs = pollMs;
     this.fx = fx;
+    this.pixelId = pixelId;
     this.out = { newId: "", campaignId: "", adsets: 0, ads: 0, failed: 0, firstError: null, warnings: [], targetAccountId: target };
     if (fx) this.out.fx = { ...fx, examples: [] };
   }
@@ -97591,6 +97592,7 @@ var CrossAccountCopier = class {
   topStatus;
   pollMs;
   fx;
+  pixelId;
   images = /* @__PURE__ */ new Map();
   videos = /* @__PURE__ */ new Map();
   out;
@@ -97604,6 +97606,21 @@ var CrossAccountCopier = class {
   }
   act() {
     return `/act_${this.target}`;
+  }
+  /** Mesma conta (ex.: duplicar trocando o pixel): imagens e vídeos já pertencem a ela. */
+  sameAccount() {
+    return this.target === this.sourceAccount;
+  }
+  /** Objeto promovido do conjunto, trocando o pixel quando pedido. */
+  promoted(po) {
+    if (!po || !this.pixelId || !po.pixel_id) return po;
+    const out = { ...po, pixel_id: this.pixelId };
+    if (out.custom_conversion_id) {
+      delete out.custom_conversion_id;
+      out.custom_event_type ??= "PURCHASE";
+      this.warn("Convers\xF5es personalizadas s\xE3o do pixel antigo: os conjuntos copiados otimizam pelo evento padr\xE3o (Compra) no pixel novo.");
+    }
+    return out;
   }
   fail(e) {
     this.out.failed++;
@@ -97699,7 +97716,7 @@ var CrossAccountCopier = class {
     }
     if (s.bid_amount) p.bid_amount = this.money(s.bid_amount);
     if (s.bid_constraints) p.bid_constraints = json2(s.bid_constraints);
-    if (s.promoted_object) p.promoted_object = json2(s.promoted_object);
+    if (s.promoted_object) p.promoted_object = json2(this.promoted(s.promoted_object));
     if (Array.isArray(s.attribution_spec) && s.attribution_spec.length) p.attribution_spec = json2(s.attribution_spec);
     if (s.is_dynamic_creative) p.is_dynamic_creative = "true";
     if (s.end_time && Date.parse(s.end_time) > Date.now() + 36e5) p.end_time = String(s.end_time);
@@ -97734,6 +97751,7 @@ var CrossAccountCopier = class {
     const base2 = { name: String(cr.name ?? "Criativo").slice(0, 300) };
     if (cr.url_tags) base2.url_tags = String(cr.url_tags);
     const story = cr.effective_object_story_id ?? cr.object_story_id;
+    if (this.sameAccount() && cr.id) return String(cr.id);
     if (story && !cr.asset_feed_spec) {
       try {
         const r2 = await this.c.post(`${this.act()}/adcreatives`, { ...base2, object_story_id: String(story) });
@@ -97745,8 +97763,9 @@ var CrossAccountCopier = class {
     }
     if (!cr.object_story_spec && !cr.asset_feed_spec) throw new MetaApiError("O criativo deste an\xFAncio n\xE3o pode ser copiado para outra conta (sem post nem especifica\xE7\xE3o de criativo).", null, 0);
     const p = { ...base2 };
-    if (cr.object_story_spec) p.object_story_spec = json2(await this.remapMedia(cr.object_story_spec));
-    if (cr.asset_feed_spec) p.asset_feed_spec = json2(await this.remapMedia(cr.asset_feed_spec));
+    const media = (x) => this.sameAccount() ? x : this.remapMedia(x);
+    if (cr.object_story_spec) p.object_story_spec = json2(await media(cr.object_story_spec));
+    if (cr.asset_feed_spec) p.asset_feed_spec = json2(await media(cr.asset_feed_spec));
     if (cr.degrees_of_freedom_spec) p.degrees_of_freedom_spec = json2(cr.degrees_of_freedom_spec);
     const r = await this.c.post(`${this.act()}/adcreatives`, p);
     return String(r.id);
@@ -98110,13 +98129,52 @@ function metaRoutes(app, ctx) {
     await audit(ctx, a.org.id, a.user.id, "meta.duplicated", id, { type, newId: res.newId, adsets: res.adsets, ads: res.ads, failed: res.failed });
     return { ok: true, ...res };
   });
+  app.get("/v1/meta/entities/:id/pixels", async (req) => {
+    const a = requireRole(req, "admin");
+    const { id } = parse5(entityParams, req.params);
+    const q = parse5(external_exports.object({
+      type: external_exports.enum(["campaign", "adset", "ad"]),
+      accountId: external_exports.string().trim().transform((v) => v.replace(/^act_/, "").replace(/\D+/g, "")).pipe(external_exports.string().min(3).max(30)).optional()
+    }), req.query);
+    const conn = await client(a.org.id);
+    const known = await ctx.db.query(
+      `SELECT meta_pixel_id, name, (capi_token_enc IS NOT NULL AND active) AS capi FROM pixels WHERE org_id = $1`,
+      [a.org.id]
+    );
+    const capi = new Map(known.rows.map((r) => [r.meta_pixel_id, r]));
+    try {
+      const src = await conn.client.get(`/${id}`, { fields: "account_id" });
+      const account = q.accountId ?? String(src?.account_id ?? "").replace(/\D+/g, "");
+      let adsets;
+      if (q.type === "campaign") adsets = await conn.client.getAll(`/${id}/adsets`, { fields: "promoted_object,effective_status", limit: "100" }, 3);
+      else if (q.type === "adset") adsets = [await conn.client.get(`/${id}`, { fields: "promoted_object" })];
+      else {
+        const ad = await conn.client.get(`/${id}`, { fields: "adset{promoted_object}" });
+        adsets = [ad?.adset ?? {}];
+      }
+      const used = [...new Set(adsets.map((s) => String(s?.promoted_object?.pixel_id ?? "")).filter(Boolean))];
+      const list2 = await conn.client.getAll(`/act_${account}/adspixels`, { fields: "id,name", limit: "200" }, 3);
+      const names = new Map(list2.map((x) => [String(x.id), String(x.name ?? "")]));
+      const info = (pid) => ({ id: pid, name: capi.get(pid)?.name ?? names.get(pid) ?? pid, capi: !!capi.get(pid)?.capi, inAccount: names.has(pid) });
+      return {
+        accountId: account,
+        current: used.map(info),
+        options: list2.map((x) => info(String(x.id))).sort((x, y) => Number(y.capi) - Number(x.capi) || x.name.localeCompare(y.name))
+      };
+    } catch (e) {
+      if (e instanceof MetaApiError) metaError(e);
+      throw e;
+    }
+  });
   app.post("/v1/meta/entities/:id/copy-to-account", async (req) => {
     const a = requireRole(req, "admin");
     const { id } = parse5(entityParams, req.params);
     const b = parse5(external_exports.object({
       type: external_exports.enum(["campaign", "adset", "ad"]),
       accountId: external_exports.string().trim().transform((v) => v.replace(/^act_/, "").replace(/\D+/g, "")).pipe(external_exports.string().min(3).max(30)),
-      status: external_exports.enum(["ACTIVE", "PAUSED"]).default("PAUSED")
+      status: external_exports.enum(["ACTIVE", "PAUSED"]).default("PAUSED"),
+      /** Trocar o pixel dos conjuntos copiados (ex.: pixel sem API de Conversões → pixel com). */
+      pixelId: external_exports.string().trim().regex(/^\d{6,32}$/).optional()
     }), req.body);
     const conn = await client(a.org.id);
     let res;
@@ -98127,7 +98185,11 @@ function metaRoutes(app, ctx) {
       const src = await conn.client.get(`/${id}`, { fields: "account_id" });
       const sourceAccount = String(src?.account_id ?? "").replace(/\D+/g, "");
       if (!sourceAccount) throw badRequest("N\xE3o foi poss\xEDvel identificar a conta de origem.");
-      if (sourceAccount === b.accountId) throw badRequest("A conta de destino \xE9 a mesma de origem: use o bot\xE3o Duplicar.");
+      if (sourceAccount === b.accountId && !b.pixelId) throw badRequest("A conta de destino \xE9 a mesma de origem: use o bot\xE3o Duplicar.");
+      if (b.pixelId) {
+        const px = await conn.client.getAll(`/act_${b.accountId}/adspixels`, { fields: "id", limit: "200" }, 3);
+        if (!px.some((x) => String(x.id) === b.pixelId)) throw badRequest("Esse pixel n\xE3o est\xE1 liberado para a conta de an\xFAncio. Compartilhe-o com a conta no Gerenciador de Neg\xF3cios (Fontes de dados \u2192 Pixels \u2192 Atribuir ativos).");
+      }
       const srcAcc = accounts.find((x) => String(x.account_id).replace(/\D+/g, "") === sourceAccount);
       const srcCur = String(srcAcc?.currency ?? conn.accountCurrency ?? "");
       if (Number(target.account_status) !== 1) throw badRequest("A conta de destino n\xE3o est\xE1 ativa na Meta (desativada ou com pend\xEAncia de pagamento).");
@@ -98140,12 +98202,12 @@ function metaRoutes(app, ctx) {
         if (!q) throw badRequest(`N\xE3o h\xE1 cota\xE7\xE3o de ${srcCur} para ${tgtCur} agora para converter os or\xE7amentos. Tente de novo em alguns minutos.`);
         fx = { from: srcCur, to: tgtCur, rate: q.rate, rateDate: q.rateDate };
       }
-      res = await new CrossAccountCopier(conn.client, b.accountId, sourceAccount, b.status, 5e3, fx).run(id, b.type);
+      res = await new CrossAccountCopier(conn.client, b.accountId, sourceAccount, b.status, 5e3, fx, b.pixelId ?? null).run(id, b.type);
     } catch (e) {
       if (e instanceof MetaApiError) metaError(new MetaApiError(crossAccountHint(e.message), e.code, e.httpStatus, e.fbtraceId));
       throw e;
     }
-    await audit(ctx, a.org.id, a.user.id, "meta.copied_to_account", id, { type: b.type, target: b.accountId, newId: res.newId, adsets: res.adsets, ads: res.ads, failed: res.failed, fx: res.fx ? { from: res.fx.from, to: res.fx.to, rate: res.fx.rate } : void 0 });
+    await audit(ctx, a.org.id, a.user.id, "meta.copied_to_account", id, { type: b.type, target: b.accountId, newId: res.newId, adsets: res.adsets, ads: res.ads, failed: res.failed, pixelId: b.pixelId, fx: res.fx ? { from: res.fx.from, to: res.fx.to, rate: res.fx.rate } : void 0 });
     return { ok: true, ...res };
   });
   app.post("/v1/meta/entities/:id/budget", async (req) => {
