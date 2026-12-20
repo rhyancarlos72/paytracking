@@ -9,7 +9,7 @@ import {
   revokeSessions, validatePassword, verifyPassword,
 } from './service.js';
 import { hasTwoFactor, issueChallenge, securityAlert } from './two-factor.js';
-import { trackSignup } from '../platform/tracking.js';
+import { registrationEventId, trackSignup } from '../platform/tracking.js';
 
 const email = z.string().trim().toLowerCase().email('E-mail inválido').max(190);
 
@@ -37,7 +37,8 @@ export function authRoutes(app: FastifyInstance, ctx: Ctx) {
     const s = await createSession(ctx, userId, { ip: clientIp(req), ua: req.headers['user-agent'], orgId });
     setSessionCookie(reply, s.token, s.expires, secure);
     await sendVerification(userId, body.email).catch((e) => ctx.log.error({ err: String(e) }, 'falha ao enviar verificação'));
-    return reply.code(201).send({ ok: true });
+    // id do CompleteRegistration: o pixel do navegador dispara com o mesmo (deduplicação na Meta)
+    return reply.code(201).send({ ok: true, regEventId: registrationEventId(userId) });
   });
 
   app.post('/v1/auth/login', async (req, reply) => {

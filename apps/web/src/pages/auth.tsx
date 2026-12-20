@@ -11,7 +11,7 @@ import { Logo } from '../components/logo';
 import { SecurityVisual, TrustBadges } from '../components/auth-visual';
 import { get, post } from '../lib/api';
 import { useMe } from '../lib/session';
-import { platformPixelLoaded, storedUtms, usePlatformPixel } from '../lib/platform-pixel';
+import { platformPixelLoaded, storedUtms, trackPlatformRegistration, usePlatformPixel } from '../lib/platform-pixel';
 
 const password = z.string().min(10, 'Mínimo de 10 caracteres').max(200)
   .regex(/[A-Z]/, 'Inclua uma letra maiúscula').regex(/[a-z]/, 'Inclua uma letra minúscula').regex(/\d/, 'Inclua um número');
@@ -300,7 +300,7 @@ export function SignupPage() {
       <GoogleButton label="Criar conta com Google" />
       <form className="space-y-4" noValidate onSubmit={f.handleSubmit(async ({ confirm: _c, ...v }) => {
         setError(null);
-        try { await post('/v1/auth/signup', { ...v, utms: storedUtms() }); await after(); } catch (e) { setError((e as Error).message); }
+        try { const r = await post<{ regEventId?: string }>('/v1/auth/signup', { ...v, utms: storedUtms() }); await trackPlatformRegistration(r?.regEventId); await after(); } catch (e) { setError((e as Error).message); }
       })}>
         {error && <Callout tone="err" title={error} />}
         <Field label="Seu nome" htmlFor="name" error={err.name?.message}><Input id="name" autoComplete="name" placeholder="Como devemos te chamar" {...f.register('name')} /></Field>

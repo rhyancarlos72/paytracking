@@ -45,6 +45,12 @@ describe('pixel da própria plataforma (marketing do PayTracking)', () => {
     expect(lead.payload.user_data.fbp).toBe(FBP);
     expect(lead.payload.user_data.fbc).toBe(FBC);
     expect(JSON.stringify(lead.payload)).not.toContain(email);
+    // CompleteRegistration junto (Lead mantido), com o id que o navegador usa para deduplicar
+    expect(r.data.regEventId).toBe(`pt_reg_${userId}`);
+    const reg = (await outbox('CompleteRegistration')).filter((x) => x.event_id === `pt_reg_${userId}`);
+    expect(reg).toHaveLength(1);
+    expect(reg[0].payload.user_data).toMatchObject({ em: [sha(email)], fbp: FBP, fbc: FBC });
+    expect(reg[0].payload.action_source).toBe('website');
   });
 
   it('assinatura paga: Purchase com o valor e os identificadores do cadastro (uma vez só)', async () => {
@@ -80,6 +86,7 @@ describe('pixel da própria plataforma (marketing do PayTracking)', () => {
     const acc = await newAccount(env);
     expect(acc.orgId).toBeTruthy();
     expect((await outbox('Lead')).length).toBe(before);
+    expect((await outbox('CompleteRegistration')).filter((x) => x.event_id === `pt_reg_${acc.userId}`)).toHaveLength(0);
     await env.db.query('UPDATE pixels SET active = true WHERE id = $1', [platformPixelId]);
   });
 });

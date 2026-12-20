@@ -11,7 +11,20 @@ interface Cfg { key: string; pixelId: string; script: string; endpoint: string; 
 
 let state: 'idle' | 'loading' | 'loaded' | 'off' = 'idle';
 
+let pixelId = '';
+
 export const platformPixelLoaded = () => state === 'loaded';
+
+/**
+ * CompleteRegistration no navegador, com o mesmo eventID que o servidor envia pela Conversions API
+ * (a Meta deduplica). Espera um instante para o envio sair antes de a página recarregar.
+ */
+export async function trackPlatformRegistration(eventId: string | undefined) {
+  const fbq = (window as unknown as { fbq?: (...a: unknown[]) => void }).fbq;
+  if (state !== 'loaded' || !eventId || !pixelId || typeof fbq !== 'function') return;
+  try { fbq('trackSingle', pixelId, 'CompleteRegistration', { content_name: 'PayTracking — cadastro (teste grátis)', status: true }, { eventID: eventId }); } catch { return; }
+  await new Promise((r) => setTimeout(r, 400));
+}
 
 function inject(c: Cfg) {
   const origin = new URL(c.script).origin;
@@ -55,6 +68,7 @@ export function usePlatformPixel() {
       .then((r) => {
         if (!r?.pixel) { state = r?.signedIn ? 'idle' : 'off'; return; }
         inject(r.pixel);
+        pixelId = r.pixel.pixelId;
         state = 'loaded';
       })
       .catch(() => { state = 'idle'; });

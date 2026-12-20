@@ -38,8 +38,11 @@ const cookie = (req: FastifyRequest, name: string) => {
 
 /**
  * No cadastro: guarda de onde a pessoa veio (cookies _fbp/_fbc gravados pelo pixel no próprio
- * domínio, IP, navegador e UTMs) e envia Lead. Nunca atrapalha o cadastro.
+ * domínio, IP, navegador e UTMs) e envia Lead e CompleteRegistration. Nunca atrapalha o cadastro.
  */
+/** ID do CompleteRegistration do cadastro (o navegador dispara com o mesmo, para deduplicar). */
+export const registrationEventId = (userId: string) => `pt_reg_${userId}`;
+
 export async function trackSignup(ctx: Ctx, req: FastifyRequest, u: { userId: string; orgId: string; email: string; name?: string | null; utms?: Record<string, unknown> }) {
   try {
     const utm = Object.fromEntries(UTM_KEYS.map((k) => [k, typeof u.utms?.[k] === 'string' ? String(u.utms[k]).slice(0, 200) : null]));
@@ -55,15 +58,19 @@ export async function trackSignup(ctx: Ctx, req: FastifyRequest, u: { userId: st
     const px = await platformPixel(ctx, ctx.db);
     if (!px) return;
     const [first, ...rest] = (u.name ?? '').trim().split(/\s+/);
-    const event = buildServerEvent({
-      eventName: 'Lead', eventId: `pt_signup_${u.userId}`, eventTime: ctx.now().getTime() / 1000,
-      eventSourceUrl: `${ctx.config.APP_URL.replace(/\/$/, '')}/criar-conta`,
-      customer: { email: u.email, firstName: first || null, lastName: rest.join(' ') || null, externalId: u.userId, country: 'BR' },
-      tracking: { fbp, fbc, clientIp: ip, userAgent: ua },
-      contentName: 'PayTracking — cadastro (teste grátis)',
-      utms: utm,
-    });
-    await enqueueCapi(ctx.db, { orgId: px.org_id, pixelId: px.id, event });
+    // Lead (mantido para não quebrar campanhas/conversões que já usam) + CompleteRegistration
+    // (o mesmo event_id do navegador: a Meta junta os dois e conta uma vez)
+    for (const [eventName, eventId] of [['Lead', `pt_signup_${u.userId}`], ['CompleteRegistration', registrationEventId(u.userId)]] as const) {
+      const event = buildServerEvent({
+        eventName, eventId, eventTime: ctx.now().getTime() / 1000,
+        eventSourceUrl: `${ctx.config.APP_URL.replace(/\/$/, '')}/criar-conta`,
+        customer: { email: u.email, firstName: first || null, lastName: rest.join(' ') || null, externalId: u.userId, country: 'BR' },
+        tracking: { fbp, fbc, clientIp: ip, userAgent: ua },
+        contentName: 'PayTracking — cadastro (teste grátis)',
+        utms: utm,
+      });
+      await enqueueCapi(ctx.db, { orgId: px.org_id, pixelId: px.id, event });
+    }
     wakeDispatcher();
   } catch (e) {
     ctx.log.warn({ err: String(e) }, 'pixel da plataforma: falha ao registrar cadastro');
