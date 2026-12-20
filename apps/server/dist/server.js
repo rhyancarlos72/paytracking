@@ -94702,6 +94702,7 @@ var cookie = (req, name2) => {
   const v = req.cookies?.[name2];
   return v && FB_PARAM.test(v) ? v : null;
 };
+var registrationEventId = (userId) => `pt_reg_${userId}`;
 async function trackSignup(ctx, req, u) {
   try {
     const utm = Object.fromEntries(UTM_KEYS.map((k) => [k, typeof u.utms?.[k] === "string" ? String(u.utms[k]).slice(0, 200) : null]));
@@ -94717,17 +94718,19 @@ async function trackSignup(ctx, req, u) {
     const px = await platformPixel(ctx, ctx.db);
     if (!px) return;
     const [first, ...rest] = (u.name ?? "").trim().split(/\s+/);
-    const event = buildServerEvent({
-      eventName: "Lead",
-      eventId: `pt_signup_${u.userId}`,
-      eventTime: ctx.now().getTime() / 1e3,
-      eventSourceUrl: `${ctx.config.APP_URL.replace(/\/$/, "")}/criar-conta`,
-      customer: { email: u.email, firstName: first || null, lastName: rest.join(" ") || null, externalId: u.userId, country: "BR" },
-      tracking: { fbp, fbc, clientIp: ip, userAgent: ua },
-      contentName: "PayTracking \u2014 cadastro (teste gr\xE1tis)",
-      utms: utm
-    });
-    await enqueueCapi(ctx.db, { orgId: px.org_id, pixelId: px.id, event });
+    for (const [eventName, eventId] of [["Lead", `pt_signup_${u.userId}`], ["CompleteRegistration", registrationEventId(u.userId)]]) {
+      const event = buildServerEvent({
+        eventName,
+        eventId,
+        eventTime: ctx.now().getTime() / 1e3,
+        eventSourceUrl: `${ctx.config.APP_URL.replace(/\/$/, "")}/criar-conta`,
+        customer: { email: u.email, firstName: first || null, lastName: rest.join(" ") || null, externalId: u.userId, country: "BR" },
+        tracking: { fbp, fbc, clientIp: ip, userAgent: ua },
+        contentName: "PayTracking \u2014 cadastro (teste gr\xE1tis)",
+        utms: utm
+      });
+      await enqueueCapi(ctx.db, { orgId: px.org_id, pixelId: px.id, event });
+    }
     wakeDispatcher();
   } catch (e) {
     ctx.log.warn({ err: String(e) }, "pixel da plataforma: falha ao registrar cadastro");
@@ -94804,7 +94807,7 @@ O link expira em 3 dias. Com o e-mail confirmado, voc\xEA consegue recuperar o a
     const s = await createSession(ctx, userId, { ip: clientIp(req), ua: req.headers["user-agent"], orgId });
     setSessionCookie(reply, s.token, s.expires, secure);
     await sendVerification(userId, body.email).catch((e) => ctx.log.error({ err: String(e) }, "falha ao enviar verifica\xE7\xE3o"));
-    return reply.code(201).send({ ok: true });
+    return reply.code(201).send({ ok: true, regEventId: registrationEventId(userId) });
   });
   app.post("/v1/auth/login", async (req, reply) => {
     const body = parse5(external_exports.object({ email: email3, password: external_exports.string().min(1).max(200) }), req.body);
