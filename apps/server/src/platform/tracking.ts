@@ -58,13 +58,15 @@ export async function trackSignup(ctx: Ctx, req: FastifyRequest, u: { userId: st
     const px = await platformPixel(ctx, ctx.db);
     if (!px) return;
     const [first, ...rest] = (u.name ?? '').trim().split(/\s+/);
+    // telefone informado no cadastro (só dígitos com DDI) — melhora a correspondência
+    const phone = (await ctx.db.query<{ phone: string | null }>('SELECT phone FROM users WHERE id = $1', [u.userId])).rows[0]?.phone ?? null;
     // Lead (mantido para não quebrar campanhas/conversões que já usam) + CompleteRegistration
     // (o mesmo event_id do navegador: a Meta junta os dois e conta uma vez)
     for (const [eventName, eventId] of [['Lead', `pt_signup_${u.userId}`], ['CompleteRegistration', registrationEventId(u.userId)]] as const) {
       const event = buildServerEvent({
         eventName, eventId, eventTime: ctx.now().getTime() / 1000,
         eventSourceUrl: `${ctx.config.APP_URL.replace(/\/$/, '')}/criar-conta`,
-        customer: { email: u.email, firstName: first || null, lastName: rest.join(' ') || null, externalId: u.userId, country: 'BR' },
+        customer: { email: u.email, phone, firstName: first || null, lastName: rest.join(' ') || null, externalId: u.userId, country: 'BR' },
         tracking: { fbp, fbc, clientIp: ip, userAgent: ua },
         contentName: 'PayTracking — cadastro (teste grátis)',
         utms: utm,
@@ -81,8 +83,8 @@ export async function trackSignup(ctx: Ctx, req: FastifyRequest, u: { userId: st
 export async function trackSubscriptionPurchase(ctx: Ctx, c: Q, p: { orgId: string; amountMinor: bigint | string; correlationId: string }) {
   const px = await platformPixel(ctx, c);
   if (!px) return;
-  const owner = await c.query<{ id: string; email: string; name: string | null; fbp: string | null; fbc: string | null; client_ip: string | null; user_agent: string | null } & Record<string, string | null>>(
-    `SELECT u.id, u.email, u.name, a.fbp, a.fbc, host(a.client_ip) AS client_ip, a.user_agent,
+  const owner = await c.query<{ id: string; email: string; name: string | null; phone: string | null; fbp: string | null; fbc: string | null; client_ip: string | null; user_agent: string | null } & Record<string, string | null>>(
+    `SELECT u.id, u.email, u.name, u.phone, a.fbp, a.fbc, host(a.client_ip) AS client_ip, a.user_agent,
             a.utm_source, a.utm_medium, a.utm_campaign, a.utm_content, a.utm_term, a.utm_id
        FROM memberships m JOIN users u ON u.id = m.user_id
        LEFT JOIN signup_attribution a ON a.user_id = u.id
@@ -96,7 +98,7 @@ export async function trackSubscriptionPurchase(ctx: Ctx, c: Q, p: { orgId: stri
   const event = buildServerEvent({
     eventName: 'Purchase', eventId: `pt_billing_${p.correlationId}`, eventTime: ctx.now().getTime() / 1000,
     eventSourceUrl: `${ctx.config.APP_URL.replace(/\/$/, '')}/financeiro`,
-    customer: { email: o.email, firstName: first || null, lastName: rest.join(' ') || null, externalId: o.id, country: 'BR' },
+    customer: { email: o.email, phone: o.phone, firstName: first || null, lastName: rest.join(' ') || null, externalId: o.id, country: 'BR' },
     tracking: { fbp: o.fbp, fbc: o.fbc, clientIp: o.client_ip, userAgent: o.user_agent },
     valueMinor: amount, currency: 'BRL', orderId: p.correlationId,
     products: [{ id: 'paytracking-mensal', name: 'PayTracking — assinatura mensal', quantity: 1, priceMinor: amount }],

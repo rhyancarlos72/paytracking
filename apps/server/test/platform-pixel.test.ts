@@ -32,7 +32,7 @@ describe('pixel da própria plataforma (marketing do PayTracking)', () => {
     client = new Client(env);
     email = `cliente_${Date.now()}@exemplo.com`;
     const r = await client.req('POST', '/v1/auth/signup',
-      { email, password: 'SenhaForte123', name: 'Maria Silva', utms: { utm_source: 'facebook', utm_campaign: 'Campanha Black', evil: '<x>' } },
+      { email, password: 'SenhaForte123', name: 'Maria Silva', phone: '(11) 98888-7777', utms: { utm_source: 'facebook', utm_campaign: 'Campanha Black', evil: '<x>' } },
       { cookie: `_fbp=${FBP}; _fbc=${FBC}` });
     expect(r.status).toBe(201);
     const me = (await client.get('/v1/auth/me')).data;
@@ -42,6 +42,7 @@ describe('pixel da própria plataforma (marketing do PayTracking)', () => {
     const lead = (await outbox('Lead')).find((x) => x.event_id === `pt_signup_${userId}`);
     expect(lead).toBeTruthy();
     expect(lead.payload.user_data.em).toEqual([sha(email)]); // e-mail só em hash
+    expect(lead.payload.user_data.ph).toEqual([sha('5511988887777')]); // telefone do cadastro, com DDI
     expect(lead.payload.user_data.fbp).toBe(FBP);
     expect(lead.payload.user_data.fbc).toBe(FBC);
     expect(JSON.stringify(lead.payload)).not.toContain(email);
@@ -71,7 +72,7 @@ describe('pixel da própria plataforma (marketing do PayTracking)', () => {
     expect(purchases).toHaveLength(1);
     const p = purchases[0].payload;
     expect(p.custom_data).toMatchObject({ value: 47, currency: 'BRL', order_id: corr, content_ids: ['paytracking-mensal'], utm_campaign: 'Campanha Black' });
-    expect(p.user_data).toMatchObject({ em: [sha(email)], fbp: FBP, fbc: FBC });
+    expect(p.user_data).toMatchObject({ em: [sha(email)], ph: [sha('5511988887777')], fbp: FBP, fbc: FBC });
     expect(p.action_source).toBe('website');
     expect(orgId).toBeTruthy();
   });
