@@ -94718,13 +94718,14 @@ async function trackSignup(ctx, req, u) {
     const px = await platformPixel(ctx, ctx.db);
     if (!px) return;
     const [first, ...rest] = (u.name ?? "").trim().split(/\s+/);
+    const phone = (await ctx.db.query("SELECT phone FROM users WHERE id = $1", [u.userId])).rows[0]?.phone ?? null;
     for (const [eventName, eventId] of [["Lead", `pt_signup_${u.userId}`], ["CompleteRegistration", registrationEventId(u.userId)]]) {
       const event = buildServerEvent({
         eventName,
         eventId,
         eventTime: ctx.now().getTime() / 1e3,
         eventSourceUrl: `${ctx.config.APP_URL.replace(/\/$/, "")}/criar-conta`,
-        customer: { email: u.email, firstName: first || null, lastName: rest.join(" ") || null, externalId: u.userId, country: "BR" },
+        customer: { email: u.email, phone, firstName: first || null, lastName: rest.join(" ") || null, externalId: u.userId, country: "BR" },
         tracking: { fbp, fbc, clientIp: ip, userAgent: ua },
         contentName: "PayTracking \u2014 cadastro (teste gr\xE1tis)",
         utms: utm
@@ -94740,7 +94741,7 @@ async function trackSubscriptionPurchase(ctx, c, p) {
   const px = await platformPixel(ctx, c);
   if (!px) return;
   const owner = await c.query(
-    `SELECT u.id, u.email, u.name, a.fbp, a.fbc, host(a.client_ip) AS client_ip, a.user_agent,
+    `SELECT u.id, u.email, u.name, u.phone, a.fbp, a.fbc, host(a.client_ip) AS client_ip, a.user_agent,
             a.utm_source, a.utm_medium, a.utm_campaign, a.utm_content, a.utm_term, a.utm_id
        FROM memberships m JOIN users u ON u.id = m.user_id
        LEFT JOIN signup_attribution a ON a.user_id = u.id
@@ -94756,7 +94757,7 @@ async function trackSubscriptionPurchase(ctx, c, p) {
     eventId: `pt_billing_${p.correlationId}`,
     eventTime: ctx.now().getTime() / 1e3,
     eventSourceUrl: `${ctx.config.APP_URL.replace(/\/$/, "")}/financeiro`,
-    customer: { email: o.email, firstName: first || null, lastName: rest.join(" ") || null, externalId: o.id, country: "BR" },
+    customer: { email: o.email, phone: o.phone, firstName: first || null, lastName: rest.join(" ") || null, externalId: o.id, country: "BR" },
     tracking: { fbp: o.fbp, fbc: o.fbc, clientIp: o.client_ip, userAgent: o.user_agent },
     valueMinor: amount2,
     currency: "BRL",
