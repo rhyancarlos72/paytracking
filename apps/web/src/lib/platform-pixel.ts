@@ -11,8 +11,6 @@ interface Cfg { key: string; pixelId: string; script: string; endpoint: string; 
 
 let state: 'idle' | 'loading' | 'loaded' | 'off' = 'idle';
 
-let pixelId = '';
-
 export const platformPixelLoaded = () => state === 'loaded';
 
 /**
@@ -20,9 +18,11 @@ export const platformPixelLoaded = () => state === 'loaded';
  * (a Meta deduplica). Espera um instante para o envio sair antes de a página recarregar.
  */
 export async function trackPlatformRegistration(eventId: string | undefined) {
-  const fbq = (window as unknown as { fbq?: (...a: unknown[]) => void }).fbq;
-  if (state !== 'loaded' || !eventId || !pixelId || typeof fbq !== 'function') return;
-  try { fbq('trackSingle', pixelId, 'CompleteRegistration', { content_name: 'PayTracking — cadastro (teste grátis)', status: true }, { eventID: eventId }); } catch { return; }
+  // pelo pixel.js: ele lê e-mail, telefone e nome do formulário e re-inicia o pixel com esses dados
+  // (correspondência avançada manual) antes de disparar
+  const tracker = (window as unknown as { tracker?: { track: (e: string, p?: object, o?: { eventId?: string }) => unknown } }).tracker;
+  if (state !== 'loaded' || !eventId || !tracker) return;
+  try { tracker.track('complete_registration', { content_name: 'PayTracking — cadastro (teste grátis)', status: true }, { eventId }); } catch { return; }
   await new Promise((r) => setTimeout(r, 400));
 }
 
@@ -68,7 +68,6 @@ export function usePlatformPixel() {
       .then((r) => {
         if (!r?.pixel) { state = r?.signedIn ? 'idle' : 'off'; return; }
         inject(r.pixel);
-        pixelId = r.pixel.pixelId;
         state = 'loaded';
       })
       .catch(() => { state = 'idle'; });

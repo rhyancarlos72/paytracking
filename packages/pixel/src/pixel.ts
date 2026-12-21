@@ -125,8 +125,9 @@ import {
   const MIRROR: Record<string, string> = { CompleteRegistration: 'complete_registration' };
   const pageMatch: Dict = {}; // correspondência avançada que a página passou no fbq('init') deste pixel
   const mirrored = new Set<unknown[]>();
+  let ownCall = false; // evento disparado pelo próprio tracker.track (já vai para o servidor por ele)
   const inspect = (args: unknown[]): unknown[] => {
-    if (mirrored.has(args)) return args;
+    if (mirrored.has(args) || ownCall) return args;
     const cmd = args[0];
     if (cmd === 'init' && String(args[1]) === PIXEL_ID && args[2] && typeof args[2] === 'object') {
       const d = args[2] as Dict;
@@ -340,16 +341,18 @@ import {
   if (IC_ONLOAD && !getStoredIc(PIXEL_ID)) fireIc('');
 
   // ---- API pública
-  const names: Record<string, string> = { page_view: 'PageView', view_content: 'ViewContent', add_to_cart: 'AddToCart', checkout: 'InitiateCheckout', lead: 'Lead', add_payment_info: 'AddPaymentInfo' };
+  const names: Record<string, string> = { page_view: 'PageView', view_content: 'ViewContent', add_to_cart: 'AddToCart', checkout: 'InitiateCheckout', lead: 'Lead', add_payment_info: 'AddPaymentInfo', complete_registration: 'CompleteRegistration' };
   (window as any).tracker = {
-    track(eventName: string, params: Dict = {}) {
+    // opts.eventId: o mesmo ID que o servidor já enviou pela CAPI (a Meta deduplica)
+    track(eventName: string, params: Dict = {}, opts: { eventId?: string } = {}) {
       const fbName = names[eventName];
       if (!fbName) {
         console.warn('[paytracking] evento não permitido no navegador:', eventName, '(Purchase só pelo servidor)');
         return null;
       }
-      const id = genEventId();
-      trackPixel(fbName, { ...params }, id);
+      const id = typeof opts?.eventId === 'string' && /^[\w.:-]{8,100}$/.test(opts.eventId) ? opts.eventId : genEventId();
+      ownCall = true;
+      try { trackPixel(fbName, { ...params }, id); } finally { ownCall = false; } // re-inicia o pixel com e-mail/telefone/nome do formulário (correspondência avançada)
       sendToServer(eventName, id, params);
       return id;
     },
