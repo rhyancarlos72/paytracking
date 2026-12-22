@@ -47763,8 +47763,8 @@ var require_contentRange = __commonJS({
 var require_createHtmlDocument = __commonJS({
   "../../node_modules/.pnpm/@fastify+send@4.2.0/node_modules/@fastify/send/lib/createHtmlDocument.js"(exports) {
     "use strict";
-    function createHtmlDocument(title, body) {
-      const html = '<!DOCTYPE html>\n<html lang="en">\n<head>\n<meta charset="utf-8">\n<title>' + title + "</title>\n</head>\n<body>\n<pre>" + body + "</pre>\n</body>\n</html>\n";
+    function createHtmlDocument(title2, body) {
+      const html = '<!DOCTYPE html>\n<html lang="en">\n<head>\n<meta charset="utf-8">\n<title>' + title2 + "</title>\n</head>\n<body>\n<pre>" + body + "</pre>\n</body>\n</html>\n";
       return [html, Buffer.byteLength(html)];
     }
     exports.createHtmlDocument = createHtmlDocument;
@@ -93018,8 +93018,8 @@ function setMailLogo(url2) {
 }
 var esc2 = (s) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 function renderHtml(mail) {
-  const title = mail.subject.replace(/\s+—\s+PayTracking$/, "");
-  const alert = /^Alerta de segurança/i.test(title);
+  const title2 = mail.subject.replace(/\s+—\s+PayTracking$/, "");
+  const alert = /^Alerta de segurança/i.test(title2);
   const accent = alert ? "#e5484d" : "#6d4aff";
   const marketing = mail.kind === "marketing";
   const lines = mail.text.split("\n");
@@ -93054,7 +93054,7 @@ function renderHtml(mail) {
     }
   }
   body += flushFacts();
-  return `<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light"><title>${esc2(title)}</title></head>
+  return `<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light"><title>${esc2(title2)}</title></head>
 <body style="margin:0;padding:0;background:#f1f0f7;font-family:Inter,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#0b0d1a;-webkit-font-smoothing:antialiased">
 <div style="display:none;max-height:0;overflow:hidden;opacity:0">${preheader}</div>
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f1f0f7"><tr><td align="center" style="padding:36px 16px">
@@ -93065,7 +93065,7 @@ ${logoUrl ? `<td style="width:36px;height:36px;vertical-align:middle"><img src="
 <tr><td style="background:#ffffff;border-radius:20px;overflow:hidden;box-shadow:0 1px 3px rgba(16,12,40,.06)">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td style="height:6px;background:${alert ? "#e5484d" : "linear-gradient(90deg,#8b70ff,#5b3df5 50%,#22d3ee)"};background-color:${accent}"></td></tr>
 <tr><td style="padding:36px 36px 12px">
-<h1 style="margin:0 0 20px;font-size:24px;line-height:1.25;font-weight:700;letter-spacing:-.01em;color:#0b0d1a">${alert ? "&#128737;&#65039; " : ""}${esc2(title)}</h1>
+<h1 style="margin:0 0 20px;font-size:24px;line-height:1.25;font-weight:700;letter-spacing:-.01em;color:#0b0d1a">${alert ? "&#128737;&#65039; " : ""}${esc2(title2)}</h1>
 <div style="font-size:15px;line-height:1.6;color:#2b2f40">${body}</div>
 </td></tr>
 <tr><td style="padding:0 36px 32px"><p style="margin:0;padding-top:20px;border-top:1px solid #eceaf3;font-size:12px;line-height:1.55;color:#8a8fa3">${marketing ? "Um lembrete da equipe PayTracking. Nunca pedimos sua senha ou c\xF3digos por e-mail, WhatsApp ou telefone." : "Este \xE9 um e-mail autom\xE1tico de seguran\xE7a da sua conta. A equipe PayTracking nunca pede sua senha ou c\xF3digos por e-mail, WhatsApp ou telefone."}</p></td></tr>
@@ -93532,9 +93532,9 @@ async function getNotifyStyle(ctx, orgId) {
   }
 }
 function saleTexts(style, amount2, pixelName, provider) {
-  const title = style.title ?? DEFAULT_SALE_TITLE;
+  const title2 = style.title ?? DEFAULT_SALE_TITLE;
   return {
-    title,
+    title: title2,
     body: `${amount2} \u2022 ${style.label ?? pixelName ?? provider}`,
     privateBody: `${amount2} \u2022 ${style.label ?? provider}`
   };
@@ -94685,6 +94685,73 @@ async function resolveAlert(c, orgId, dedupKey) {
   await c.query("UPDATE alerts SET resolved_at = now() WHERE org_id = $1 AND dedup_key = $2 AND resolved_at IS NULL", [orgId, dedupKey]);
 }
 
+// src/platform/source.ts
+var UTM_SOURCES = [
+  [/^(yt|youtube|youtu)/, "YouTube"],
+  [/^(ig|insta)/, "Instagram"],
+  [/^(fb|facebook|meta)/, "Meta Ads"],
+  [/^tiktok|^tt$/, "TikTok"],
+  [/^(google|gads|adwords)/, "Google"],
+  [/^(whats|wa$|zap)/, "WhatsApp"],
+  [/^(e-?mail|newsletter)/, "E-mail"],
+  [/^(chatgpt|openai)/, "ChatGPT"],
+  [/^(x|twitter)$/, "X (Twitter)"],
+  [/^linkedin/, "LinkedIn"],
+  [/^telegram/, "Telegram"],
+  [/^kwai/, "Kwai"],
+  [/^app-android/, "App Android"]
+];
+var HOSTS = [
+  [/(^|\.)(youtube\.com|youtu\.be|youtube-nocookie\.com)$/, "YouTube"],
+  [/(^|\.)instagram\.com$/, "Instagram"],
+  [/(^|\.)(facebook\.com|fb\.com|fb\.me|messenger\.com)$/, "Facebook"],
+  [/(^|\.)tiktok\.com$/, "TikTok"],
+  [/(^|\.)google\.[a-z.]+$|^(www\.)?google$/, "Google"],
+  [/(^|\.)(bing\.com|duckduckgo\.com|yahoo\.com|search\.brave\.com)$/, "Busca (outros)"],
+  [/(^|\.)(whatsapp\.com|wa\.me)$/, "WhatsApp"],
+  [/(^|\.)(chatgpt\.com|openai\.com)$/, "ChatGPT"],
+  [/(^|\.)(perplexity\.ai|claude\.ai|gemini\.google\.com|copilot\.microsoft\.com)$/, "Assistentes de IA"],
+  [/(^|\.)(t\.co|x\.com|twitter\.com)$/, "X (Twitter)"],
+  [/(^|\.)(linkedin\.com|lnkd\.in)$/, "LinkedIn"],
+  [/(^|\.)(t\.me|telegram\.org)$/, "Telegram"],
+  [/(^|\.)kwai\.com$/, "Kwai"]
+];
+var title = (s) => s.charAt(0).toUpperCase() + s.slice(1);
+function classifySource(i) {
+  const src = (i.utmSource ?? "").trim().toLowerCase();
+  const medium = (i.utmMedium ?? "").trim().toLowerCase();
+  if (src) {
+    for (const [re, label] of UTM_SOURCES) {
+      if (re.test(src)) {
+        if (label === "Instagram" && /cpc|paid|ads?$|pago/.test(medium)) return "Meta Ads";
+        return label;
+      }
+    }
+    return title(src.slice(0, 40));
+  }
+  const ids = i.clickIds ?? [];
+  if (ids.includes("fbclid")) return "Meta Ads";
+  if (ids.some((k) => k === "gclid" || k === "gbraid" || k === "wbraid")) return "Google Ads";
+  if (ids.includes("ttclid")) return "TikTok Ads";
+  const host = (i.referrer ?? "").trim().toLowerCase().replace(/^www\./, "");
+  if (!host) return "Direto";
+  for (const [re, label] of HOSTS) if (re.test(host)) return label;
+  return host.slice(0, 60);
+}
+function parseSourceCookie(raw) {
+  if (!raw || raw.length > 1200) return null;
+  try {
+    const v = JSON.parse(decodeURIComponent(raw));
+    const str2 = (x) => typeof x === "string" && x.trim() ? x.trim().slice(0, 120) : null;
+    const referrer = typeof v.r === "string" && /^[a-z0-9.-]{1,120}$/i.test(v.r) ? v.r.toLowerCase() : null;
+    const landing = typeof v.l === "string" && v.l.startsWith("/") ? v.l.slice(0, 300) : null;
+    const clickIds = Array.isArray(v.k) ? v.k.filter((x) => typeof x === "string" && /^[a-z]{4,8}$/.test(x)).slice(0, 5) : [];
+    return { referrer, landing, clickIds, utmSource: str2(v.u), utmMedium: str2(v.m), utmCampaign: str2(v.c) };
+  } catch {
+    return null;
+  }
+}
+
 // src/platform/tracking.ts
 async function platformPixel(ctx, db) {
   const key = ctx.config.PLATFORM_PIXEL_KEY.trim();
@@ -94710,10 +94777,17 @@ async function trackSignup(ctx, req, u) {
     const fbc = cookie(req, "_fbc");
     const ip = clientIp(req) || null;
     const ua = String(req.headers["user-agent"] ?? "").slice(0, 400) || null;
+    const visit2 = parseSourceCookie(req.cookies?.pt_src);
+    if (!utm.utm_source && visit2?.utmSource) {
+      utm.utm_source = visit2.utmSource;
+      utm.utm_medium = utm.utm_medium ?? visit2.utmMedium;
+      utm.utm_campaign = utm.utm_campaign ?? visit2.utmCampaign;
+    }
+    const source = classifySource({ utmSource: visit2?.utmSource ?? utm.utm_source, utmMedium: visit2?.utmSource ? visit2.utmMedium : utm.utm_medium, referrer: visit2?.referrer, clickIds: visit2?.clickIds });
     await ctx.db.query(
-      `INSERT INTO signup_attribution(user_id, org_id, fbp, fbc, client_ip, user_agent, utm_source, utm_medium, utm_campaign, utm_content, utm_term, utm_id)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) ON CONFLICT (user_id) DO NOTHING`,
-      [u.userId, u.orgId, fbp, fbc, ip, ua, utm.utm_source, utm.utm_medium, utm.utm_campaign, utm.utm_content, utm.utm_term, utm.utm_id]
+      `INSERT INTO signup_attribution(user_id, org_id, fbp, fbc, client_ip, user_agent, utm_source, utm_medium, utm_campaign, utm_content, utm_term, utm_id, source, referrer, landing)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15) ON CONFLICT (user_id) DO NOTHING`,
+      [u.userId, u.orgId, fbp, fbc, ip, ua, utm.utm_source, utm.utm_medium, utm.utm_campaign, utm.utm_content, utm.utm_term, utm.utm_id, source, visit2?.referrer ?? null, visit2?.landing ?? null]
     );
     const px = await platformPixel(ctx, ctx.db);
     if (!px) return;
@@ -99359,6 +99433,7 @@ var BASE = `
          u.google_sub IS NOT NULL AS google, u.totp_enabled_at IS NOT NULL AS two_factor, u.blocked_at, u.blocked_reason,
          GREATEST(u.last_active_at, (SELECT max(s.last_seen_at) FROM sessions s WHERE s.user_id = u.id)) AS last_seen_at,
          u.phone, u.reengage_stage, u.reengage_sent_at, u.marketing_opt_out_at,
+         sa.source AS src_label, sa.utm_source AS src_utm, sa.utm_medium AS src_medium, sa.utm_campaign AS src_campaign, sa.referrer AS src_referrer,
          o.id AS org_id, o.name AS org_name, o.plan_status, o.plan_expires_at, m.role,
          (SELECT count(*) FROM memberships mm WHERE mm.user_id = u.id)::int AS orgs,
          (SELECT count(*) FROM billing_charges b WHERE b.org_id = o.id AND b.status = 'paid')::int AS paid_count,
@@ -99377,7 +99452,8 @@ var BASE = `
          (SELECT count(*) FROM webhook_receipts w WHERE w.org_id = o.id AND w.outcome = 'rejected' AND w.received_at > now() - interval '7 days')::int AS rejected_7d
     FROM users u
     LEFT JOIN LATERAL (SELECT mm.org_id, mm.role FROM memberships mm WHERE mm.user_id = u.id ORDER BY (mm.role = 'owner') DESC, mm.created_at LIMIT 1) m ON true
-    LEFT JOIN organizations o ON o.id = m.org_id`;
+    LEFT JOIN organizations o ON o.id = m.org_id
+    LEFT JOIN signup_attribution sa ON sa.user_id = u.id`;
 var RISK_SQL = `(failed_24h >= ${RISK.failed24h} OR ips_7d >= ${RISK.ips7d} OR shared_ip_accounts >= ${RISK.sharedIp} OR rejected_7d >= ${RISK.rejected7d})`;
 var FILTERS = {
   all: "true",
@@ -99397,6 +99473,11 @@ function flags(r) {
   if (r.rejected_7d >= RISK.rejected7d) f.push({ code: "rejected_webhooks", label: `${r.rejected_7d} webhooks recusados em 7 dias (token/assinatura inv\xE1lidos)` });
   return f;
 }
+var originOf = (r) => ({
+  label: r.src_label ?? (r.src_utm ? classifySource({ utmSource: r.src_utm, utmMedium: r.src_medium }) : "N\xE3o registrado"),
+  campaign: r.src_campaign ?? null,
+  referrer: r.src_referrer ?? null
+});
 var present = (r) => ({
   id: r.id,
   email: r.email,
@@ -99412,6 +99493,7 @@ var present = (r) => ({
   usage: { pixels: r.pixels, pixelsActive: r.pixels_active, providers: r.providers, metaConnected: r.meta_connected, sales30d: r.sales_30d, events3d: r.events_3d },
   flags: flags(r),
   phone: r.phone ?? null,
+  origin: originOf(r),
   reengage: { stage: r.reengage_stage ?? 0, sentAt: r.reengage_sent_at ?? null, optedOut: !!r.marketing_opt_out_at }
 });
 function adminUserRoutes(app, ctx) {
@@ -99432,6 +99514,33 @@ function adminUserRoutes(app, ctx) {
               count(*) FILTER (WHERE last_seen_at < now() - interval '7 days' AND blocked_at IS NULL)::int AS inactive FROM b WHERE ($1::text IS NULL OR email ILIKE $1 OR name ILIKE $1 OR org_name ILIKE $1)`, [term])
     ]);
     return jsonSafe({ users: rows.rows.map(present), counts: counts.rows[0], page: q.page, pageSize: 50 });
+  });
+  app.get("/v1/admin/signup-sources", async (req) => {
+    requirePlatformAdmin(req);
+    const { days } = parse5(external_exports.object({ days: external_exports.coerce.number().int().min(1).max(3650).default(30) }), req.query);
+    const r = await ctx.db.query(
+      `SELECT sa.source AS src_label, sa.utm_source AS src_utm, sa.utm_medium AS src_medium, sa.utm_campaign AS src_campaign,
+              EXISTS (SELECT 1 FROM memberships m JOIN billing_charges b ON b.org_id = m.org_id AND b.status = 'paid' WHERE m.user_id = u.id) AS paid
+         FROM users u LEFT JOIN signup_attribution sa ON sa.user_id = u.id
+        WHERE u.created_at > now() - make_interval(days => $1)`,
+      [days]
+    );
+    const by = /* @__PURE__ */ new Map();
+    for (const row of r.rows) {
+      const { label, campaign } = originOf(row);
+      const e = by.get(label) ?? { source: label, signups: 0, paid: 0, campaigns: /* @__PURE__ */ new Map() };
+      e.signups++;
+      if (row.paid) e.paid++;
+      if (campaign) e.campaigns.set(campaign, (e.campaigns.get(campaign) ?? 0) + 1);
+      by.set(label, e);
+    }
+    const sources = [...by.values()].sort((a, b) => b.signups - a.signups).map((e) => ({
+      source: e.source,
+      signups: e.signups,
+      paid: e.paid,
+      campaigns: [...e.campaigns.entries()].sort((a, b) => b[1] - a[1]).slice(0, 5).map(([name2, n]) => ({ name: name2, signups: n }))
+    }));
+    return { days, total: r.rowCount ?? 0, sources };
   });
   app.get("/v1/admin/users/:id", async (req) => {
     requirePlatformAdmin(req);
@@ -99603,13 +99712,13 @@ function legalInfo(ctx) {
   };
 }
 var LOGO = `<svg viewBox="0 0 100 100" width="34" height="34" aria-hidden="true"><defs><linearGradient id="f" x1=".1" y1="0" x2=".8" y2="1"><stop offset="0" stop-color="#7c5cff"/><stop offset=".45" stop-color="#a588ff"/><stop offset=".75" stop-color="#ab8cff"/><stop offset="1" stop-color="#7c3aed"/></linearGradient><linearGradient id="s" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#c4a5ff"/><stop offset="1" stop-color="#6d28d9"/></linearGradient><linearGradient id="a" x1="0" y1="1" x2="1" y2="0"><stop offset="0" stop-color="#7c3aed"/><stop offset="1" stop-color="#d86bff"/></linearGradient></defs><path d="M24 27V13h36a27.5 27.5 0 0 1 0 55h-8V55h8a14.5 14.5 0 0 0 0-29H38v1Z" fill="url(#f)"/><path d="M24 27h13v57a6 6 0 0 1-6 6h-1a6 6 0 0 1-6-6Z" fill="url(#s)"/><rect x="40.5" y="43" width="8" height="14" rx="2.5" fill="#a06bff"/><rect x="51" y="36" width="8" height="16" rx="2.5" fill="#a06bff"/><rect x="61.5" y="30" width="8" height="15" rx="2.5" fill="#a06bff"/><path d="M26 88C36 66 52 63 71 44.5" fill="none" stroke="url(#a)" stroke-width="7.5" stroke-linecap="round"/><path d="M84 30l-3.5 21.5-17-14Z" fill="#d86bff"/></svg>`;
-function layout(title, lead, body, l, canonical) {
+function layout(title2, lead, body, l, canonical) {
   return `<!doctype html>
 <html lang="pt-BR">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>${esc3(title)} \xB7 PayTracking</title>
+<title>${esc3(title2)} \xB7 PayTracking</title>
 <meta name="description" content="${esc3(lead)}">
 <link rel="canonical" href="${esc3(l.appUrl + canonical)}">
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
@@ -99653,7 +99762,7 @@ function layout(title, lead, body, l, canonical) {
   <nav aria-label="P\xE1ginas legais"><a href="/privacidade"${canonical === "/privacidade" ? ' aria-current="page"' : ""}>Privacidade</a><a href="/termos"${canonical === "/termos" ? ' aria-current="page"' : ""}>Termos</a><a class="login" href="/entrar">Entrar</a></nav>
 </div></header>
 <main class="wrap">
-  <h1>${esc3(title)}</h1>
+  <h1>${esc3(title2)}</h1>
   <p class="meta">\xDAltima atualiza\xE7\xE3o: ${UPDATED}</p>
   <p class="lead">${lead}</p>
   <article class="card">${body}</article>
@@ -100130,7 +100239,7 @@ ${f.whatsapp ? `<li>WhatsApp: <a href="https://wa.me/${esc3(f.whatsapp)}">+${esc
       transport: { type: "streamable-http", url: `${base2()}/mcp` },
       capabilities: { tools: { listChanged: false } },
       authentication: { required: false },
-      tools: MCP_TOOLS.map(({ name: name2, title, description }) => ({ name: name2, title, description }))
+      tools: MCP_TOOLS.map(({ name: name2, title: title2, description }) => ({ name: name2, title: title2, description }))
     };
   });
   app.post("/mcp", async (req, reply) => {
@@ -100251,10 +100360,10 @@ async function runReengage(ctx, opts = {}) {
   }
   return sent;
 }
-var page = (title, body) => `<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>${title} \u2014 PayTracking</title></head>
+var page = (title2, body) => `<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>${title2} \u2014 PayTracking</title></head>
 <body style="margin:0;background:#f1f0f7;font-family:Inter,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#0b0d1a"><main style="max-width:480px;margin:64px auto;padding:0 16px">
 <div style="background:#fff;border-radius:20px;padding:32px;box-shadow:0 1px 3px rgba(16,12,40,.06)"><p style="margin:0 0 8px;font-weight:700;color:#6d4aff">PayTracking</p>
-<h1 style="margin:0 0 12px;font-size:22px">${title}</h1>${body}</div></main></body></html>`;
+<h1 style="margin:0 0 12px;font-size:22px">${title2}</h1>${body}</div></main></body></html>`;
 function reengageRoutes(app, ctx) {
   const valid = (u, t) => /^[0-9a-f-]{36}$/i.test(String(u ?? "")) && checkUnsubscribeToken(ctx, String(u), String(t ?? ""));
   app.get("/v1/public/unsubscribe", async (req, reply) => {
