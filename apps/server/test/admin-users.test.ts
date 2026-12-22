@@ -63,4 +63,33 @@ describe('Admin → Usuários', () => {
     await admin.post(`/v1/admin/users/${u.userId}/block`, { blocked: false });
     expect((await login(u.email)).statusCode).toBe(200);
   });
+
+  it('origem do cadastro: YouTube pelo site que mandou, UTM manda, e resumo por canal', async () => {
+    const signup = async (cookie: string) => {
+      const c = new Client(env);
+      const email = `origem_${Date.now()}_${Math.random().toString(36).slice(2, 7)}@exemplo.com`;
+      const r = await c.req('POST', '/v1/auth/signup', { email, password: 'SenhaForte123', name: 'Ana Origem' }, { cookie });
+      expect(r.status).toBe(201);
+      return (await c.get('/v1/auth/me')).data.user.id as string;
+    };
+    const ck = (v: object) => `pt_src=${encodeURIComponent(JSON.stringify(v))}`;
+    const yt = await signup(ck({ r: 'youtube.com', l: '/' }));
+    const ig = await signup(ck({ r: 'l.facebook.com', l: '/', u: 'instagram', c: 'bio' }));
+    const ads = await signup(ck({ r: '', l: '/', k: ['fbclid'] }));
+    const direct = await signup(ck({ r: '', l: '/criar-conta' }));
+    const lixo = await signup('pt_src=%7Bquebrado');
+    const users = (await admin.get('/v1/admin/users?q=origem_')).data.users;
+    const label = (id: string) => users.find((x: any) => x.id === id)?.origin?.label;
+    expect(label(yt)).toBe('YouTube');
+    expect(label(ig)).toBe('Instagram');
+    expect(users.find((x: any) => x.id === ig).origin.campaign).toBe('bio');
+    expect(label(ads)).toBe('Meta Ads');
+    expect(label(direct)).toBe('Direto');
+    expect(label(lixo)).toBe('Direto');
+    const sum = (await admin.get('/v1/admin/signup-sources?days=30')).data;
+    const yts = sum.sources.find((x: any) => x.source === 'YouTube');
+    expect(yts.signups).toBeGreaterThanOrEqual(1);
+    expect(sum.sources.find((x: any) => x.source === 'Instagram').campaigns).toEqual([{ name: 'bio', signups: 1 }]);
+    expect((await new Client(env).get('/v1/admin/signup-sources')).status).toBe(401);
+  });
 });

@@ -4,6 +4,7 @@ import type { Ctx } from '../context.js';
 import { badRequest, notFound } from '../lib/errors.js';
 import { jsonSafe, parse, requirePlatformAdmin } from '../lib/http.js';
 import { isPlatformAdminEmail } from '../auth/service.js';
+import { classifySource } from '../platform/source.js';
 
 /**
  * Admin → Usuários: quem se cadastrou, como está usando e sinais para conferir.
@@ -29,6 +30,7 @@ const BASE = `
          u.google_sub IS NOT NULL AS google, u.totp_enabled_at IS NOT NULL AS two_factor, u.blocked_at, u.blocked_reason,
          GREATEST(u.last_active_at, (SELECT max(s.last_seen_at) FROM sessions s WHERE s.user_id = u.id)) AS last_seen_at,
          u.phone, u.reengage_stage, u.reengage_sent_at, u.marketing_opt_out_at,
+         sa.source AS src_label, sa.utm_source AS src_utm, sa.utm_medium AS src_medium, sa.utm_campaign AS src_campaign, sa.referrer AS src_referrer,
          o.id AS org_id, o.name AS org_name, o.plan_status, o.plan_expires_at, m.role,
          (SELECT count(*) FROM memberships mm WHERE mm.user_id = u.id)::int AS orgs,
          (SELECT count(*) FROM billing_charges b WHERE b.org_id = o.id AND b.status = 'paid')::int AS paid_count,
@@ -47,7 +49,8 @@ const BASE = `
          (SELECT count(*) FROM webhook_receipts w WHERE w.org_id = o.id AND w.outcome = 'rejected' AND w.received_at > now() - interval '7 days')::int AS rejected_7d
     FROM users u
     LEFT JOIN LATERAL (SELECT mm.org_id, mm.role FROM memberships mm WHERE mm.user_id = u.id ORDER BY (mm.role = 'owner') DESC, mm.created_at LIMIT 1) m ON true
-    LEFT JOIN organizations o ON o.id = m.org_id`;
+    LEFT JOIN organizations o ON o.id = m.org_id
+    LEFT JOIN signup_attribution sa ON sa.user_id = u.id`;
 
 const RISK_SQL = `(failed_24h >= ${RISK.failed24h} OR ips_7d >= ${RISK.ips7d} OR shared_ip_accounts >= ${RISK.sharedIp} OR rejected_7d >= ${RISK.rejected7d})`;
 const FILTERS: Record<string, string> = {
@@ -71,6 +74,13 @@ function flags(r: Row): Array<{ code: string; label: string }> {
   return f;
 }
 
+// cadastros antigos (antes do rótulo) caem na classificação pelas UTMs; sem nada, "Não registrado"
+const originOf = (r: Row) => ({
+  label: r.src_label ?? (r.src_utm ? classifySource({ utmSource: r.src_utm, utmMedium: r.src_medium }) : 'Não registrado'),
+  campaign: r.src_campaign ?? null,
+  referrer: r.src_referrer ?? null,
+});
+
 const present = (r: Row) => ({
   id: r.id, email: r.email, name: r.name, createdAt: r.created_at, lastSeenAt: r.last_seen_at,
   emailVerified: r.email_verified, google: r.google, twoFactor: r.two_factor,
@@ -80,6 +90,7 @@ const present = (r: Row) => ({
   usage: { pixels: r.pixels, pixelsActive: r.pixels_active, providers: r.providers, metaConnected: r.meta_connected, sales30d: r.sales_30d, events3d: r.events_3d },
   flags: flags(r),
   phone: r.phone ?? null,
+  origin: originOf(r),
   reengage: { stage: r.reengage_stage ?? 0, sentAt: r.reengage_sent_at ?? null, optedOut: !!r.marketing_opt_out_at },
 });
 
@@ -101,6 +112,31 @@ export function adminUserRoutes(app: FastifyInstance, ctx: Ctx) {
               count(*) FILTER (WHERE last_seen_at < now() - interval '7 days' AND blocked_at IS NULL)::int AS inactive FROM b WHERE ($1::text IS NULL OR email ILIKE $1 OR name ILIKE $1 OR org_name ILIKE $1)`, [term]),
     ]);
     return jsonSafe({ users: rows.rows.map(present), counts: counts.rows[0], page: q.page, pageSize: 50 });
+  });
+
+  // De onde vieram os cadastros: total por canal no período (YouTube, Instagram, Meta Ads, Direto...)
+  app.get('/v1/admin/signup-sources', async (req) => {
+    requirePlatformAdmin(req);
+    const { days } = parse(z.object({ days: z.coerce.number().int().min(1).max(3650).default(30) }), req.query);
+    const r = await ctx.db.query(
+      `SELECT sa.source AS src_label, sa.utm_source AS src_utm, sa.utm_medium AS src_medium, sa.utm_campaign AS src_campaign,
+              EXISTS (SELECT 1 FROM memberships m JOIN billing_charges b ON b.org_id = m.org_id AND b.status = 'paid' WHERE m.user_id = u.id) AS paid
+         FROM users u LEFT JOIN signup_attribution sa ON sa.user_id = u.id
+        WHERE u.created_at > now() - make_interval(days => $1)`, [days]);
+    const by = new Map<string, { source: string; signups: number; paid: number; campaigns: Map<string, number> }>();
+    for (const row of r.rows) {
+      const { label, campaign } = originOf(row);
+      const e = by.get(label) ?? { source: label, signups: 0, paid: 0, campaigns: new Map() };
+      e.signups++;
+      if (row.paid) e.paid++;
+      if (campaign) e.campaigns.set(campaign, (e.campaigns.get(campaign) ?? 0) + 1);
+      by.set(label, e);
+    }
+    const sources = [...by.values()].sort((a, b) => b.signups - a.signups).map((e) => ({
+      source: e.source, signups: e.signups, paid: e.paid,
+      campaigns: [...e.campaigns.entries()].sort((a, b) => b[1] - a[1]).slice(0, 5).map(([name, n]) => ({ name, signups: n })),
+    }));
+    return { days, total: r.rowCount ?? 0, sources };
   });
 
   app.get('/v1/admin/users/:id', async (req) => {

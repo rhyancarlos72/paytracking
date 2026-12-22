@@ -4,11 +4,14 @@ import { createRoot } from 'react-dom/client';
 import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import './styles/index.css';
 import './lib/push-client'; // captura o pedido de instalação do app (Android) desde o início
+import { recordFirstVisit } from './lib/first-visit';
 import { AppShell } from './components/shell';
 import { ToastProvider } from './components/toast';
 import { Spinner } from './components/ui';
 import { onApiError } from './lib/api';
 import { useMe } from './lib/session';
+
+recordFirstVisit(); // de onde a pessoa chegou (YouTube, Instagram, Google...) — lido no cadastro
 
 // Divisão de código por página (carregamento sob demanda). Se um deploy novo trocou os arquivos
 // enquanto a aba estava aberta, o chunk antigo não existe mais: recarrega a página uma vez.

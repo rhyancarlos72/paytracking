@@ -2,6 +2,7 @@ import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { buildServerEvent, UTM_KEYS } from '@pt/domain';
 import type { Ctx } from '../context.js';
 import { enqueueCapi } from '../capi/outbox.js';
+import { classifySource, parseSourceCookie } from './source.js';
 import { wakeDispatcher } from '../capi/wake.js';
 import { clientIp } from '../lib/http.js';
 
@@ -50,10 +51,14 @@ export async function trackSignup(ctx: Ctx, req: FastifyRequest, u: { userId: st
     const fbc = cookie(req, '_fbc');
     const ip = clientIp(req) || null;
     const ua = String(req.headers['user-agent'] ?? '').slice(0, 400) || null;
+    // primeiro acesso ao site (cookie do próprio domínio): YouTube, Instagram, Google, direto...
+    const visit = parseSourceCookie(req.cookies?.pt_src);
+    if (!utm.utm_source && visit?.utmSource) { utm.utm_source = visit.utmSource; utm.utm_medium = utm.utm_medium ?? visit.utmMedium; utm.utm_campaign = utm.utm_campaign ?? visit.utmCampaign; }
+    const source = classifySource({ utmSource: visit?.utmSource ?? utm.utm_source, utmMedium: visit?.utmSource ? visit.utmMedium : utm.utm_medium, referrer: visit?.referrer, clickIds: visit?.clickIds });
     await ctx.db.query(
-      `INSERT INTO signup_attribution(user_id, org_id, fbp, fbc, client_ip, user_agent, utm_source, utm_medium, utm_campaign, utm_content, utm_term, utm_id)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) ON CONFLICT (user_id) DO NOTHING`,
-      [u.userId, u.orgId, fbp, fbc, ip, ua, utm.utm_source, utm.utm_medium, utm.utm_campaign, utm.utm_content, utm.utm_term, utm.utm_id],
+      `INSERT INTO signup_attribution(user_id, org_id, fbp, fbc, client_ip, user_agent, utm_source, utm_medium, utm_campaign, utm_content, utm_term, utm_id, source, referrer, landing)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15) ON CONFLICT (user_id) DO NOTHING`,
+      [u.userId, u.orgId, fbp, fbc, ip, ua, utm.utm_source, utm.utm_medium, utm.utm_campaign, utm.utm_content, utm.utm_term, utm.utm_id, source, visit?.referrer ?? null, visit?.landing ?? null],
     );
     const px = await platformPixel(ctx, ctx.db);
     if (!px) return;

@@ -16,6 +16,7 @@ interface AdminUser {
   usage: { pixels: number; pixelsActive: number; providers: string[]; metaConnected: boolean; sales30d: number; events3d: number };
   flags: Flag[];
   phone?: string | null;
+  origin?: { label: string; campaign: string | null; referrer: string | null };
   reengage?: { stage: number; sentAt: string | null; optedOut: boolean };
 }
 
@@ -106,6 +107,49 @@ const ACTION: Record<string, string> = {
 };
 const RISKY = new Set(['auth.login_failed', 'auth.2fa_failed', 'auth.2fa_disabled', 'pixel.deactivate_all']);
 
+/** De onde vieram os cadastros (YouTube, Instagram, Meta Ads, Google, Direto...) e quantos pagaram. */
+function SignupSources() {
+  const [days, setDays] = useState(30);
+  const q = useQuery<{ days: number; total: number; sources: Array<{ source: string; signups: number; paid: number; campaigns: Array<{ name: string; signups: number }> }> }>({
+    queryKey: ['signup-sources', days], queryFn: ({ signal }) => get(`/v1/admin/signup-sources${qs({ days })}`, signal), placeholderData: (p) => p,
+  });
+  const max = Math.max(1, ...(q.data?.sources.map((s) => s.signups) ?? [1]));
+  return (
+    <section className="card mb-4 p-4 sm:p-5">
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h2 className="font-display text-base font-semibold">De onde vieram os cadastros</h2>
+          <p className="text-xs text-muted">{q.data ? `${int(q.data.total)} cadastro${q.data.total === 1 ? '' : 's'} no período` : 'Carregando…'} · pelo primeiro acesso ao site (UTM, anúncio ou site que mandou)</p>
+        </div>
+        <div role="radiogroup" aria-label="Período" className="flex gap-1 rounded-xl border border-border bg-surface p-1">
+          {[7, 30, 90, 365].map((d) => (
+            <button key={d} role="radio" aria-checked={days === d} onClick={() => setDays(d)}
+              className={clsx('h-8 rounded-lg px-2.5 text-xs font-semibold', days === d ? 'bg-primary text-white' : 'text-muted hover:bg-surface-2')}>{d === 365 ? '1 ano' : `${d} dias`}</button>
+          ))}
+        </div>
+      </div>
+      {q.isError ? <ErrorState error={q.error} onRetry={() => q.refetch()} /> : !q.data ? <Skeleton className="h-24" />
+        : q.data.sources.length === 0 ? <p className="py-4 text-sm text-muted">Nenhum cadastro neste período.</p>
+        : (
+          <ul className="space-y-2.5">
+            {q.data.sources.map((s) => (
+              <li key={s.source} title={s.campaigns.length ? `Campanhas: ${s.campaigns.map((c) => `${c.name} (${c.signups})`).join(', ')}` : undefined}>
+                <div className="mb-1 flex items-baseline justify-between gap-3 text-sm">
+                  <span className="truncate font-medium">{s.source}</span>
+                  <span className="shrink-0 text-xs text-muted"><span className="num font-semibold text-fg">{int(s.signups)}</span> cadastro{s.signups === 1 ? '' : 's'} · <span className="num">{int(s.paid)}</span> {s.paid === 1 ? "pagou" : "pagaram"}</span>
+                </div>
+                <div className="h-2 overflow-hidden rounded-full bg-surface-3" aria-hidden>
+                  <div className="h-full rounded-full bg-primary" style={{ width: `${(s.signups / max) * 100}%` }} />
+                </div>
+              </li>
+            ))}
+          </ul>
+        )}
+      <p className="mt-3 text-[11px] text-muted">Dica: use links com <code>?utm_source=youtube&amp;utm_campaign=nome-do-video</code> para saber até qual vídeo ou post trouxe cada pessoa. Cadastros antigos aparecem como "Não registrado".</p>
+    </section>
+  );
+}
+
 export function AdminUsers() {
   const [filter, setFilter] = useState<string>('all');
   const [search, setSearch] = useState('');
@@ -119,6 +163,7 @@ export function AdminUsers() {
   return (
     <>
       <WhatsAppQueue />
+      <SignupSources />
       <div className="mb-4 flex flex-wrap items-center gap-2">
         <div role="radiogroup" aria-label="Filtrar usuários" className="no-scrollbar flex max-w-full gap-1 overflow-x-auto rounded-2xl border border-border bg-surface p-1.5">
           {FILTERS.map((f) => {
@@ -170,6 +215,8 @@ export function AdminUsers() {
                     <td className="whitespace-nowrap text-[13px]">
                       <p>Último: <span className="font-medium">{u.lastSeenAt ? relative(u.lastSeenAt) : 'nunca'}</span></p>
                       <p className="text-xs text-muted">Cadastro {dateTime(u.createdAt)}</p>
+                      {u.origin && <p className="mt-1 text-xs" title={[u.origin.campaign && `Campanha: ${u.origin.campaign}`, u.origin.referrer && `Veio de: ${u.origin.referrer}`].filter(Boolean).join('\n') || undefined}>
+                        Origem: <span className={clsx('font-semibold', u.origin.label === 'Não registrado' && 'font-normal text-muted')}>{u.origin.label}</span></p>}
                     </td>
                     <td className="whitespace-nowrap">
                       {u.org ? <><Badge tone={PLAN[u.org.planStatus]?.tone ?? 'neutral'} dot>{PLAN[u.org.planStatus]?.l ?? u.org.planStatus}</Badge>
