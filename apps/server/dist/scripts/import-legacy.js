@@ -27344,7 +27344,7 @@ var lowify = makeGeneric("lowify", "Lowify");
 var wiapay = makeGeneric("wiapay", "Wiapay");
 
 // ../../packages/gateways/src/types.ts
-var PROVIDERS = ["checkout", "kiwify", "cakto", "kirvano", "hotmart", "lowify", "wiapay"];
+var PROVIDERS = ["checkout", "kiwify", "cakto", "kirvano", "hotmart", "lowify", "wiapay", "ggcheckout"];
 
 // src/lib/crypto.ts
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto";

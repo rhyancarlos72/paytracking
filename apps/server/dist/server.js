@@ -95917,8 +95917,85 @@ function makeGeneric(provider, label) {
 var lowify = makeGeneric("lowify", "Lowify");
 var wiapay = makeGeneric("wiapay", "Wiapay");
 
-// ../../packages/gateways/src/adapters/hotmart.ts
+// ../../packages/gateways/src/adapters/ggcheckout.ts
 var EVENTS2 = {
+  "pix.generated": "pending",
+  "pix.paid": "approved",
+  "pix.expired": "canceled",
+  "pix.failed": "failed",
+  "pix.refunded": "refunded",
+  "card.generated": "pending",
+  "card.pending": "pending",
+  "card.paid": "approved",
+  "card.failed": "failed",
+  "card.expired": "canceled",
+  "card.refunded": "refunded",
+  "card.charged_back": "chargeback",
+  "subscription.renewed": "approved",
+  // não são pagamentos: assinatura atrasada/cancelada não estorna o que já foi pago
+  "subscription.past_due": "ignore",
+  "subscription.canceled": "ignore",
+  "checkout.abandoned": "ignore",
+  "quiz.completed": "ignore",
+  "quiz.lead_captured": "ignore"
+};
+var STATUS = { paid: "approved", pending: "pending", failed: "failed", refunded: "refunded", charged_back: "chargeback" };
+var eventOf = (p) => String(p.event ?? obj(p.payment).method ?? "").trim().toLowerCase();
+var ggcheckout = {
+  provider: "ggcheckout",
+  label: "GG Checkout",
+  authMethod: "Secret do webhook (Authorization: Bearer / x-secret)",
+  requiresSecret: true,
+  configurableAmountUnit: false,
+  verify(req, secret) {
+    if (!secret) return { ok: false, method: "bearer_secret", reason: "secret_not_configured" };
+    const auth2 = req.headers.authorization?.trim();
+    const provided = req.headers["x-secret"]?.trim() || (auth2 && /^bearer\s+/i.test(auth2) ? auth2.replace(/^bearer\s+/i, "") : "");
+    if (!provided) return { ok: false, method: "bearer_secret", reason: "missing_secret_header" };
+    return { ok: safeEqual(secret, provided), method: "bearer_secret", reason: "secret_mismatch" };
+  },
+  // o aviso de teste da GG passa pela verificação do Secret (e é ignorado no normalize), para o painel
+  // da GG só criar o webhook quando a URL e o Secret estiverem certos
+  isTestPing: () => false,
+  normalize(p, opts) {
+    const gatewayEvent = eventOf(p);
+    const pay = obj(p.payment);
+    const customer = obj(p.customer);
+    if (gatewayEvent === "pix.generated" && pick2(customer, ["name"]) === "Cliente Teste") {
+      return { kind: "ignored", provider: "ggcheckout", reason: "test_ping", gatewayEvent };
+    }
+    const mapped = EVENTS2[gatewayEvent];
+    if (mapped === "ignore") return { kind: "ignored", provider: "ggcheckout", reason: "not_a_payment_event", gatewayEvent };
+    const status = mapped ?? STATUS[statusToken(pay.status)] ?? classifyGenericStatus(pay.status);
+    const transactionId = pick2(pay, ["id"]) ?? pick2(p, ["orderId", "order_id", "id"]);
+    if (!transactionId) return { kind: "ignored", provider: "ggcheckout", reason: "missing_transaction_id", gatewayEvent };
+    if (!status) return { kind: "ignored", provider: "ggcheckout", reason: "unknown_status", gatewayEvent, transactionId };
+    const currency = currencyOr(pay.currency ?? p.currency, opts.defaultCurrency);
+    const value = amount(pickRaw(pay, ["amount", "value", "total"]), currency, "major");
+    const list2 = (Array.isArray(p.products) && p.products.length ? p.products : [p.product]).map(obj).filter((x) => Object.keys(x).length);
+    const products = list2.map((x) => product(x, currency, "major", list2.length === 1 ? value : null));
+    const ip = pick2(customer, ["ip"]) ?? pick2(p, ["customerIp", "customer_ip"]);
+    const tracking = trackingFrom(p, obj(p.utm), obj(p.utms), obj(p.tracking));
+    if (ip && !tracking.clientIp) tracking.clientIp = ip;
+    return {
+      kind: "payment",
+      provider: "ggcheckout",
+      sourceEventId: null,
+      transactionId,
+      status,
+      gatewayEvent,
+      amountMinor: value,
+      currency,
+      occurredAt: toDate(pay.paidAt ?? pay.paid_at ?? p.createdAt),
+      customer: customerFrom(customer),
+      products,
+      tracking
+    };
+  }
+};
+
+// ../../packages/gateways/src/adapters/hotmart.ts
+var EVENTS3 = {
   purchase_approved: "approved",
   purchase_complete: "approved",
   purchase_refunded: "refunded",
@@ -95949,7 +96026,7 @@ var hotmart = {
     const purchase = obj(data.purchase);
     const event = String(p.event ?? data.event ?? "");
     const evKey = statusToken(event);
-    const mapped = EVENTS2[evKey];
+    const mapped = EVENTS3[evKey];
     const gatewayEvent = event;
     const transactionId = pick2(purchase, ["transaction", "order_id", "id"]);
     if (mapped === "ignore") return { kind: "ignored", provider: "hotmart", reason: "not_a_payment_event", gatewayEvent };
@@ -96007,7 +96084,7 @@ var hotmart = {
 };
 
 // ../../packages/gateways/src/adapters/kirvano.ts
-var EVENTS3 = {
+var EVENTS4 = {
   sale_approved: "approved",
   payment_approved: "approved",
   sale_refused: "failed",
@@ -96039,7 +96116,7 @@ var kirvano = {
   isTestPing: (req) => !req.payload.event && !req.payload.sale_id,
   normalize(p, opts) {
     const gatewayEvent = String(p.event ?? p.status ?? "");
-    const mapped = EVENTS3[statusToken(p.event)];
+    const mapped = EVENTS4[statusToken(p.event)];
     if (mapped === "ignore") return { kind: "ignored", provider: "kirvano", reason: "not_a_payment_event", gatewayEvent };
     const status = mapped ?? classifyGenericStatus(p.status);
     const transactionId = pick2(p, ["sale_id", "transaction_id", "order_id", "checkout_id", "id"]);
@@ -96066,7 +96143,7 @@ var kirvano = {
 };
 
 // ../../packages/gateways/src/adapters/kiwify.ts
-var STATUS = {
+var STATUS2 = {
   paid: "approved",
   approved: "approved",
   order_approved: "approved",
@@ -96097,7 +96174,7 @@ var kiwify = {
   isTestPing: (req) => !req.payload.order_id && !req.payload.order_status,
   normalize(p, opts) {
     const gatewayEvent = String(p.order_status ?? p.webhook_event_type ?? "");
-    const status = statusToken(p.order_status) ? STATUS[statusToken(p.order_status)] : STATUS[statusToken(p.webhook_event_type)];
+    const status = statusToken(p.order_status) ? STATUS2[statusToken(p.order_status)] : STATUS2[statusToken(p.webhook_event_type)];
     const transactionId = pick2(p, ["order_id", "order_ref", "id"]);
     if (!transactionId) return { kind: "ignored", provider: "kiwify", reason: "missing_transaction_id", gatewayEvent };
     if (!status) return { kind: "ignored", provider: "kiwify", reason: "unknown_status", gatewayEvent, transactionId };
@@ -96126,10 +96203,10 @@ var kiwify = {
 };
 
 // ../../packages/gateways/src/types.ts
-var PROVIDERS = ["checkout", "kiwify", "cakto", "kirvano", "hotmart", "lowify", "wiapay"];
+var PROVIDERS = ["checkout", "kiwify", "cakto", "kirvano", "hotmart", "lowify", "wiapay", "ggcheckout"];
 
 // ../../packages/gateways/src/index.ts
-var ADAPTERS = { checkout, kiwify, cakto, kirvano, hotmart, lowify, wiapay };
+var ADAPTERS = { checkout, kiwify, cakto, kirvano, hotmart, lowify, wiapay, ggcheckout };
 function idempotencyKey(n) {
   return n.sourceEventId ? `evt:${n.sourceEventId}` : `txn:${n.transactionId}:${n.status}`;
 }
