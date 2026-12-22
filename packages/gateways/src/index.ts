@@ -1,6 +1,7 @@
 import { cakto } from './adapters/cakto.js';
 import { checkout } from './adapters/checkout.js';
 import { lowify, wiapay } from './adapters/generic.js';
+import { ggcheckout } from './adapters/ggcheckout.js';
 import { hotmart } from './adapters/hotmart.js';
 import { kirvano } from './adapters/kirvano.js';
 import { kiwify } from './adapters/kiwify.js';
@@ -10,7 +11,7 @@ export * from './types.js';
 export { extractProductIds, signCheckoutBody } from './adapters/checkout.js';
 export { safeEqual } from './util.js';
 
-export const ADAPTERS: Record<Provider, GatewayAdapter> = { checkout, kiwify, cakto, kirvano, hotmart, lowify, wiapay };
+export const ADAPTERS: Record<Provider, GatewayAdapter> = { checkout, kiwify, cakto, kirvano, hotmart, lowify, wiapay, ggcheckout };
 
 export function getAdapter(provider: string): GatewayAdapter | null {
   return (ADAPTERS as Record<string, GatewayAdapter>)[provider] ?? null;

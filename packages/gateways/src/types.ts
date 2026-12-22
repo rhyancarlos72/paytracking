@@ -1,7 +1,7 @@
 import type { AmountUnit, CustomerInput, MetaEventName, PaymentStatus } from '@pt/domain';
 
-export type Provider = 'checkout' | 'kiwify' | 'cakto' | 'kirvano' | 'hotmart' | 'lowify' | 'wiapay';
-export const PROVIDERS: Provider[] = ['checkout', 'kiwify', 'cakto', 'kirvano', 'hotmart', 'lowify', 'wiapay'];
+export type Provider = 'checkout' | 'kiwify' | 'cakto' | 'kirvano' | 'hotmart' | 'lowify' | 'wiapay' | 'ggcheckout';
+export const PROVIDERS: Provider[] = ['checkout', 'kiwify', 'cakto', 'kirvano', 'hotmart', 'lowify', 'wiapay', 'ggcheckout'];
 
 export interface InboundRequest {
   rawBody: string;

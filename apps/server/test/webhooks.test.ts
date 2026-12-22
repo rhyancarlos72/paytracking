@@ -311,3 +311,38 @@ describe('worker ocioso (fila vazia) — Neon pode suspender', () => {
     }
   });
 });
+
+describe('GG Checkout', () => {
+  const gg = (event: string, status: string, over: Record<string, unknown> = {}) => ({
+    event, createdAt: '2026-12-01T12:00:00Z',
+    customer: { name: 'Bruno Alves', email: 'bruno@x.com', document: '12345678909', phone: '5511977776666', ip: '203.0.113.9' },
+    payment: { id: 'gg-pay-1', method: event, paymentMethod: 'pix', gateway: 'g', status, amount: 147.5 },
+    product: { id: 'GG-PROD', type: 'main', title: 'Mentoria' },
+    products: [{ id: 'GG-PROD', type: 'main', title: 'Mentoria' }],
+    webhook: { id: 'w1', businessId: 'b1', events: [event] },
+    utm_source: 'FB', utm_medium: 'Conjunto|11', utm_campaign: 'Campanha GG|22', utm_content: 'Anuncio|33', utm_term: null, customerIp: '203.0.113.9',
+    ...over,
+  });
+  it('aviso de teste valida o Secret; Pix gerado fica pendente; Pix pago gera 1 Purchase', async () => {
+    const acc = await newAccount(env);
+    await newPixel(acc.client, { productIds: ['GG-PROD'] });
+    const integ = await newIntegration(acc.client, 'ggcheckout', { secret: 'gg-secret-123' });
+    const send = (body: object, secret = 'gg-secret-123') => post(integ.webhookUrl, body, { authorization: `Bearer ${secret}`, 'x-secret': secret });
+
+    // teste da GG ao criar o webhook: Secret errado → 401 (a GG não cria o webhook); certo → 200 sem venda
+    const test = gg('pix.generated', 'pending', { customer: { name: 'Cliente Teste', email: 'teste@x.com' } });
+    expect((await send(test, 'errado')).statusCode).toBe(401);
+    expect((await send(test)).json()).toMatchObject({ ignored: true, reason: 'test_ping' });
+
+    expect((await send(gg('pix.generated', 'pending'))).json()).toMatchObject({ processed: true, status: 'pending', queued: false });
+    expect((await send(gg('pix.paid', 'paid'))).json()).toMatchObject({ processed: true, status: 'approved', previousStatus: 'pending', queued: true, eventName: 'Purchase' });
+    expect((await send(gg('pix.paid', 'paid'))).json()).not.toMatchObject({ queued: true });
+
+    const out = await env.db.query('SELECT payload FROM capi_outbox WHERE org_id = $1', [acc.orgId]);
+    expect(out.rowCount).toBe(1);
+    expect(out.rows[0].payload).toMatchObject({ event_name: 'Purchase', event_id: 'gg-pay-1' });
+    expect(out.rows[0].payload.custom_data).toMatchObject({ value: 147.5, currency: 'BRL', utm_campaign: 'Campanha GG|22' });
+    const pay = await env.db.query('SELECT provider, status, amount_minor, utm_campaign, utm_content FROM payments WHERE org_id = $1', [acc.orgId]);
+    expect(pay.rows[0]).toMatchObject({ provider: 'ggcheckout', status: 'approved', amount_minor: 14750n, utm_campaign: 'Campanha GG|22', utm_content: 'Anuncio|33' });
+  });
+});

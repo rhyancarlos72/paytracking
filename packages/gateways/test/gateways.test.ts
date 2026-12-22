@@ -202,3 +202,56 @@ describe('valor líquido (o que fica com o dono da conta)', () => {
     expect(asPayment(ADAPTERS.kiwify.normalize({ order_id: 'K-N2', order_status: 'paid', Commissions: { charge_amount: 9700 } }, opts)).netMinor).toBeNull();
   });
 });
+
+describe('GG Checkout', () => {
+  // payload da documentação (docs.ggcheckout.com → Webhooks → Estrutura do payload), dados fictícios
+  const paid = {
+    event: 'pix.paid', createdAt: '2026-11-09T10:30:00Z',
+    customer: { name: 'Cliente Exemplo', email: 'Cliente@Example.com', document: '00000000000', phone: '5511900000000', ip: '203.0.113.10' },
+    payment: { id: '11111111-2222-3333-4444-555555555555', method: 'pix.paid', paymentMethod: 'pix', gateway: 'g', status: 'paid', amount: 97.0, pixCode: '000201...' },
+    product: { id: 'P-MAIN', type: 'main', title: 'Curso Exemplo' },
+    products: [{ id: 'P-MAIN', type: 'main', title: 'Curso Exemplo' }, { id: 'P-BUMP', type: 'orderbump', title: 'Ebook Exemplo' }],
+    webhook: { id: 'w', businessId: 'b', events: ['pix.paid', 'pix.generated'] },
+    utm_source: 'FB', utm_medium: 'Aberto|123', utm_campaign: 'Escala|456', utm_content: null, utm_term: null, customerIp: '203.0.113.10',
+  };
+  const gg = ADAPTERS.ggcheckout;
+  it('Pix pago vira venda aprovada em reais, com bumps, UTMs e IP', () => {
+    const n = asPayment(gg.normalize(paid, opts));
+    expect(n).toMatchObject({ status: 'approved', transactionId: paid.payment.id, amountMinor: 9700n, currency: 'BRL', gatewayEvent: 'pix.paid' });
+    expect(n.customer).toMatchObject({ email: 'cliente@example.com', phone: '5511900000000', firstName: 'Cliente', lastName: 'Exemplo', document: '00000000000' });
+    expect(n.products.map((p) => p.id)).toEqual(['P-MAIN', 'P-BUMP']);
+    expect(n.tracking).toMatchObject({ utm_source: 'FB', utm_medium: 'Aberto|123', utm_campaign: 'Escala|456', clientIp: '203.0.113.10' });
+    expect(n.tracking.utm_content).toBeUndefined();
+    expect(n.occurredAt?.toISOString()).toBe('2026-11-09T10:30:00.000Z');
+  });
+  it('ciclo de vida: Pix gerado → pago → reembolso; cartão recusado, expirado e chargeback', () => {
+    const st = (event: string, status = 'paid') => asPayment(gg.normalize({ ...paid, event, payment: { ...paid.payment, method: event, status } }, opts)).status;
+    expect(st('pix.generated', 'pending')).toBe('pending');
+    expect(st('card.pending', 'pending')).toBe('pending');
+    expect(st('card.paid')).toBe('approved');
+    expect(st('subscription.renewed')).toBe('approved');
+    expect(st('pix.refunded', 'refunded')).toBe('refunded');
+    expect(st('card.failed', 'failed')).toBe('failed');
+    expect(st('pix.expired', 'pending')).toBe('canceled');
+    expect(st('card.charged_back', 'charged_back')).toBe('chargeback');
+  });
+  it('item único leva o total como preço; eventos que não são pagamento são ignorados', () => {
+    const one = asPayment(gg.normalize({ ...paid, products: undefined }, opts));
+    expect(one.products).toEqual([{ id: 'P-MAIN', name: 'Curso Exemplo', quantity: 1, priceMinor: 9700n }]);
+    for (const event of ['checkout.abandoned', 'subscription.canceled', 'subscription.past_due', 'quiz.lead_captured']) {
+      expect(gg.normalize({ ...paid, event }, opts)).toMatchObject({ kind: 'ignored', reason: 'not_a_payment_event' });
+    }
+  });
+  it('aviso de teste da GG é aceito sem virar venda', () => {
+    const test = { ...paid, event: 'pix.generated', customer: { ...paid.customer, name: 'Cliente Teste' }, payment: { ...paid.payment, status: 'pending' } };
+    expect(gg.isTestPing(req(test))).toBe(false); // passa pela verificação do Secret
+    expect(gg.normalize(test, opts)).toMatchObject({ kind: 'ignored', reason: 'test_ping' });
+  });
+  it('Secret em Authorization: Bearer ou x-secret', () => {
+    expect(gg.verify(req(paid), null)).toMatchObject({ ok: false, reason: 'secret_not_configured' });
+    expect(gg.verify(req(paid), 's3cret')).toMatchObject({ ok: false, reason: 'missing_secret_header' });
+    expect(gg.verify(req(paid, { headers: { authorization: 'Bearer s3cret' } }), 's3cret').ok).toBe(true);
+    expect(gg.verify(req(paid, { headers: { 'x-secret': 's3cret' } }), 's3cret').ok).toBe(true);
+    expect(gg.verify(req(paid, { headers: { authorization: 'Bearer errado' } }), 's3cret').ok).toBe(false);
+  });
+});

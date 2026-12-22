@@ -66,7 +66,7 @@ export const STATUS_LABEL: Record<string, string> = {
 };
 
 export const PROVIDER_LABEL: Record<string, string> = {
-  checkout: 'Checkout próprio', kiwify: 'Kiwify', cakto: 'Cakto', kirvano: 'Kirvano', hotmart: 'Hotmart', lowify: 'Lowify', wiapay: 'Wiapay',
+  checkout: 'Checkout próprio', kiwify: 'Kiwify', cakto: 'Cakto', kirvano: 'Kirvano', hotmart: 'Hotmart', lowify: 'Lowify', wiapay: 'Wiapay', ggcheckout: 'GG Checkout',
 };
 
 /** WhatsApp guardado como dígitos com DDI (5511999998888) → "(11) 99999-8888"; outros países: +DDI número */

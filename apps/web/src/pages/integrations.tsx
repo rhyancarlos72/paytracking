@@ -28,6 +28,7 @@ const HELP: Record<string, string> = {
   hotmart: 'Hotmart → Ferramentas → Webhook (versão 2.0). Selecione compra aprovada, completa, reembolso, chargeback e cancelamento. Cole o Hottok no segredo. Para a Meta não contar a compra duas vezes: não cadastre este mesmo pixel no campo de Pixel do Facebook do gateway (o PayTracking já envia o Purchase pela API, com os dados do clique no anúncio).',
   lowify: 'Lowify → Integrações → Webhooks. A URL já autentica. Confira a unidade do valor (reais ou centavos) com um pagamento de teste.',
   wiapay: 'Wiapay → Configurações → Webhooks. A URL já autentica. Confira a unidade do valor com um pagamento de teste.',
+  ggcheckout: 'GG Checkout → Configurações → Webhook → Criar Webhook → Adicionar integração. Origem: Checkout · Produtos: Todos os produtos · Eventos: marque todos de Pix, Cartão e Assinatura renovada. Cole a URL e use no campo Secret o mesmo segredo daqui (clique em Gerar). Para a Meta não contar a compra duas vezes: não cadastre este mesmo pixel no Pixel do Facebook do checkout (o PayTracking já envia o Purchase pela API).',
 };
 
 // marcas: letras brancas sobre tons escuros (contraste ≥ 4,5:1)
@@ -39,6 +40,7 @@ const MARK: Record<string, { letter: string; cls: string }> = {
   kirvano: { letter: 'Kv', cls: 'bg-gradient-to-br from-violet-600 to-purple-800' },
   lowify: { letter: 'L', cls: 'bg-gradient-to-br from-teal-600 to-cyan-800' },
   wiapay: { letter: 'W', cls: 'bg-gradient-to-br from-pink-600 to-rose-800' },
+  ggcheckout: { letter: 'GG', cls: 'bg-gradient-to-br from-blue-600 to-blue-800' },
 };
 // logos oficiais das plataformas (public/brands); `fill` = a imagem já é um quadrado colorido e ocupa o bloco todo
 const BRAND: Record<string, { src: string; fill?: boolean }> = {
@@ -47,6 +49,7 @@ const BRAND: Record<string, { src: string; fill?: boolean }> = {
   cakto: { src: '/brands/cakto.svg' },
   kirvano: { src: '/brands/kirvano.png' },
   lowify: { src: '/brands/lowify.png', fill: true },
+  ggcheckout: { src: '/brands/ggcheckout.png', fill: true },
 };
 function ProviderMark({ provider, className }: { provider: string; className?: string }) {
   const b = BRAND[provider];
@@ -275,6 +278,7 @@ function RevealedPanel({ r, onDone }: { r: Revealed; onDone: () => void }) {
       ) : (
         <div className="relative mt-5 space-y-3">
           <CodeBlock label="URL do webhook (cole no painel do gateway)" code={r.url} />
+          {r.provider === 'ggcheckout' && r.secret && <CodeBlock label="Secret (cole no campo Secret do webhook na GG Checkout)" code={r.secret} />}
         </div>
       )}
     </section>
@@ -322,7 +326,7 @@ function CreateModal({ initial, pixels, onClose, onCreated }: { initial: string;
           hint={isCheckout ? 'Vai junto no paytracking.php. Com ele, o PayTracking só aceita envios assinados com HMAC-SHA256.' : meta?.authMethod}>
           <div className="flex gap-2">
             <Input id="sec" type="password" autoComplete="off" value={secret} onChange={(e) => setSecret(e.target.value)} />
-            {isCheckout && <Button onClick={() => setSecret(`whsec_${Array.from(crypto.getRandomValues(new Uint8Array(24)), (b) => b.toString(16).padStart(2, '0')).join('')}`)}>Gerar</Button>}
+            {(isCheckout || provider === 'ggcheckout') && <Button onClick={() => setSecret(`whsec_${Array.from(crypto.getRandomValues(new Uint8Array(24)), (b) => b.toString(16).padStart(2, '0')).join('')}`)}>Gerar</Button>}
           </div>
         </Field>
         <div className="grid gap-4 sm:grid-cols-2">
