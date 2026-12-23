@@ -109,7 +109,7 @@ function Header() {
 const VSL_SRC = '/vsl/vsl.mp4';
 const VSL_POSTER = '/vsl/poster.jpg';
 /** true quando o vídeo publicado tiver narração: aí ele começa sem som e pede um clique para ouvir. */
-const VSL_HAS_AUDIO = false;
+const VSL_HAS_AUDIO = true;
 
 function Vsl() {
   const ref = useRef<HTMLVideoElement>(null);
