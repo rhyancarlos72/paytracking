@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { lazy as reactLazy, StrictMode, Suspense, useEffect, type ComponentType } from 'react';
-import { createRoot } from 'react-dom/client';
+import { createRoot, hydrateRoot } from 'react-dom/client';
 import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import './styles/index.css';
 import './lib/push-client'; // captura o pedido de instalação do app (Android) desde o início
@@ -37,7 +37,10 @@ const Reset = lazy(() => import('./pages/auth').then((m) => ({ default: m.ResetP
 const VerifyEmail = lazy(() => import('./pages/auth').then((m) => ({ default: m.VerifyEmailPage })));
 const Invite = lazy(() => import('./pages/auth').then((m) => ({ default: m.InvitePage })));
 const Dashboard = lazy(() => import('./pages/dashboard'));
-const Landing = lazy(() => import('./pages/landing'));
+const LazyLanding = lazy(() => import('./pages/landing'));
+/** Preenchida quando o servidor já mandou a página de vendas pronta: o React a ativa sem passar pelo carregando. */
+let ReadyLanding: ComponentType | null = null;
+const Landing = () => (ReadyLanding ? <ReadyLanding /> : <LazyLanding />);
 const Campaigns = lazy(() => import('./pages/campaigns'));
 const Sales = lazy(() => import('./pages/sales'));
 const SaleDetail = lazy(() => import('./pages/sale-detail'));
@@ -108,7 +111,7 @@ function App() {
   );
 }
 
-createRoot(document.getElementById('root')!).render(
+const app = (
   <StrictMode>
     <QueryClientProvider client={qc}>
       <ToastProvider>
@@ -117,7 +120,21 @@ createRoot(document.getElementById('root')!).render(
         </BrowserRouter>
       </ToastProvider>
     </QueryClientProvider>
-  </StrictMode>,
+  </StrictMode>
 );
+
+const root = document.getElementById('root')!;
+if (root.hasAttribute('data-prerender')) {
+  // HTML pronto só vai para quem não tem cookie de sessão: não precisa esperar /auth/me para mostrar a página.
+  // updatedAt 0 = "desatualizado": a sessão ainda é conferida em segundo plano (ex.: voltar no navegador após entrar).
+  qc.setQueryData(['me'], null, { updatedAt: 0 });
+  try { qc.setQueryData(['public-plan'], JSON.parse(root.dataset.plan!)); } catch { /* busca normalmente */ }
+  import('./pages/landing').then(
+    (m) => { ReadyLanding = m.default; hydrateRoot(root, app); },
+    () => createRoot(root).render(app), // chunk antigo após um deploy: o lazy() recarrega a página uma vez
+  );
+} else {
+  createRoot(root).render(app);
+}
 
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => undefined);

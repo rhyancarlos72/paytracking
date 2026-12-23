@@ -15,8 +15,8 @@ await build({
   banner: { js: "import { createRequire } from 'module'; const require = createRequire(import.meta.url);" },
 });
 cpSync('../../packages/db/migrations', 'dist/migrations', { recursive: true });
-// painel e pixel junto do servidor (o app procura primeiro em dist/web e dist/pixel)
-for (const [from, to] of [['../web/dist', 'dist/web'], ['../../packages/pixel/dist', 'dist/pixel']]) {
+// painel, página de vendas para o servidor (ssr) e pixel junto do servidor (o app procura primeiro em dist/web e dist/pixel)
+for (const [from, to] of [['../web/dist', 'dist/web'], ['../web/dist-ssr', 'dist/ssr'], ['../../packages/pixel/dist', 'dist/pixel']]) {
   rmSync(to, { recursive: true, force: true });
   if (existsSync(from)) cpSync(from, to, { recursive: true });
   else console.warn(`aviso: ${from} não existe — rode o build completo (pnpm run build) na raiz`);

@@ -1,7 +1,10 @@
+import { brotliCompressSync, constants } from 'node:zlib';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { Ctx } from '../context.js';
 import { esc, layout, legalInfo } from '../legal/pages.js';
+import { SESSION_COOKIE } from '../lib/http.js';
 import { supportSettings } from '../support/routes.js';
+import type { LandingSsr } from './landing-ssr.js';
 
 /**
  * Tudo o que agentes de IA e buscadores leem para entender o PayTracking sem executar JavaScript:
@@ -134,13 +137,25 @@ const LINK_HEADER = [
   '</.well-known/mcp/server-card.json>; rel="mcp-server-card"; type="application/json"',
 ].join(', ');
 
+/** HTML em brotli. São poucas versões (por rota), então a comprimida fica guardada e não gasta CPU por visita. */
+const brCache = new Map<string, Buffer>();
+function brotliHtml(html: string): Buffer {
+  let b = brCache.get(html);
+  if (!b) {
+    b = brotliCompressSync(html, { params: { [constants.BROTLI_PARAM_QUALITY]: 9 } });
+    if (brCache.size >= 16) brCache.clear();
+    brCache.set(html, b);
+  }
+  return b;
+}
+
 /** Ajusta o index.html por rota: robots, canonical, JSON-LD e conteúdo da página inicial; 404 real para rota inexistente. */
-export async function renderSpa(ctx: Ctx, req: FastifyRequest, reply: FastifyReply, indexHtml: string): Promise<FastifyReply> {
+export async function renderSpa(ctx: Ctx, req: FastifyRequest, reply: FastifyReply, indexHtml: string, landing: LandingSsr | null = null): Promise<FastifyReply> {
   const path = req.url.split('?')[0]!.replace(/\/+$/, '') || '/';
   const known = isSpaRoute(path);
   const f = await siteFacts(ctx);
   const accept = String(req.headers.accept ?? '');
-  reply.header('Vary', 'Accept');
+  reply.header('Vary', 'Accept, Accept-Encoding, Cookie');
   if ((path === '/' || path === '/conheca') && /text\/markdown/i.test(accept) && !/text\/html/i.test(accept)) {
     return reply.type('text/markdown; charset=utf-8').header('Cache-Control', 'public, max-age=3600').header('Link', LINK_HEADER).send(homeMarkdown(f));
   }
@@ -149,11 +164,21 @@ export async function renderSpa(ctx: Ctx, req: FastifyRequest, reply: FastifyRep
     html = html.replace(/<meta name="robots" content="[^"]*"\s*\/?>/, '<meta name="robots" content="index, follow" />')
       .replace('</head>', `  <link rel="canonical" href="${esc(f.base + (path === '/' ? '/' : path))}" />\n    <link rel="alternate" type="text/markdown" href="/llms.txt" />\n    <script type="application/ld+json">${homeJsonLd(f, path === '/' ? '/' : path)}</script>\n  </head>`);
     if (path === '/' || path === '/conheca') {
-      html = html.replace('<div id="root"></div>', `<div id="root">${homeStaticHtml(f)}</div>`);
+      // quem já tem sessão vai para o painel: não recebe a página de vendas nem o texto
+      if (path === '/' && req.cookies[SESSION_COOKIE]) { /* painel */ }
+      else if (landing) {
+        // função no replace: o HTML tem "R$ 47", e "$" tem significado especial numa string de substituição
+        html = html.replace('<div id="root"></div>', () => landing.root)
+          .replace(/<noscript>[\s\S]*?<\/noscript>/, () => `<noscript>${homeStaticHtml(f)}</noscript>`)
+          .replace('<script src="/theme.js"></script>', (t) => `${t}\n${landing.head}`)
+          .replace('</head>', () => `${landing.modules}  </head>`);
+      } else html = html.replace('<div id="root"></div>', () => `<div id="root">${homeStaticHtml(f)}</div>`);
       reply.header('Link', LINK_HEADER);
     }
   }
-  return reply.code(known ? 200 : 404).type('text/html').header('Cache-Control', 'no-cache').send(html);
+  reply.code(known ? 200 : 404).type('text/html').header('Cache-Control', 'no-cache');
+  if (/\bbr\b/.test(String(req.headers['accept-encoding'] ?? ''))) return reply.header('Content-Encoding', 'br').send(brotliHtml(html));
+  return reply.send(html);
 }
 
 // ------------------------------------------------------------------ servidor MCP público (só leitura)

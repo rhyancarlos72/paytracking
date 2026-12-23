@@ -1,3 +1,4 @@
+import { brotliDecompressSync } from 'node:zlib';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { setup, type TestEnv } from './helpers.js';
 
@@ -101,7 +102,7 @@ describe('arquivos para buscadores e agentes de IA', () => {
     const h = home.body;
     expect(h).toContain('<meta name="robots" content="index, follow" />');
     expect(h).toMatch(/<link rel="canonical" href="https?:\/\/[^"]+\/" \/>/);
-    expect(h).toMatch(/<div id="root"><main data-prerender[\s\S]*<h1>PayTracking/);
+    expect(h).toMatch(/<main data-prerender[\s\S]*<h1>PayTracking/); // no <noscript> (página pronta) ou no #root (sem o build)
     expect(h).toMatch(/href="\/sobre"[\s\S]*href="\/contato"[\s\S]*href="\/termos"/);
     expect(h).toContain('href="mailto:');
     const ld = JSON.parse(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/.exec(h)![1]!);
@@ -113,6 +114,21 @@ describe('arquivos para buscadores e agentes de IA', () => {
     const md = await env.app.inject({ method: 'GET', url: '/', headers: { accept: 'text/markdown' } });
     expect(md.headers['content-type']).toContain('text/markdown');
     expect(md.body.split('\n')[0]).toBe('# PayTracking — rastreamento de vendas para Meta Ads');
+    // com o build da página de vendas: ela vem pronta no HTML, com o preço da configuração
+    if (h.includes('<div id="root" data-prerender')) {
+      expect(h).toContain('Saiba qual anúncio realmente vende.');
+      expect(h).toMatch(/data-plan="\{&quot;priceMinor&quot;:\d+/);
+      expect(h).toMatch(/rel="preload" as="image" href="\/vsl\/poster\.webp"/);
+      expect(h.match(/<div id="root"/g)).toHaveLength(1);
+    }
+    // quem tem sessão vai para o painel: não recebe a página de vendas; o HTML muda conforme o cookie
+    expect(String(home.headers.vary)).toContain('Cookie');
+    const logged = await env.app.inject({ method: 'GET', url: '/', headers: { accept: 'text/html', cookie: 'pt_session=x' } });
+    expect(logged.body).toContain('<div id="root"></div>');
+    // comprimido quando o navegador aceita, com o mesmo conteúdo
+    const br = await env.app.inject({ method: 'GET', url: '/', headers: { accept: 'text/html', 'accept-encoding': 'gzip, br' } });
+    expect(br.headers['content-encoding']).toBe('br');
+    expect(brotliDecompressSync(br.rawPayload).toString()).toBe(h);
     // páginas do painel não são indexadas
     const panel = await env.app.inject({ method: 'GET', url: '/campanhas' });
     expect(panel.statusCode).toBe(200);

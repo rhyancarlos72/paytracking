@@ -34,6 +34,7 @@ import { reengageRoutes } from './maintenance/reengage.js';
 import { AppError } from './lib/errors.js';
 import { FLOOD_LIMITS, FloodGuard } from './lib/flood.js';
 import { SESSION_COOKIE } from './lib/http.js';
+import { loadLandingSsr } from './discovery/landing-ssr.js';
 import { trustHopsAndCloudflare } from './lib/cloudflare.js';
 
 /** Rotas públicas chamadas por terceiros (gateways, navegador do visitante, Meta). */
@@ -319,6 +320,9 @@ export async function buildApp(ctx: Ctx): Promise<FastifyInstance> {
     const gsv = ctx.config.GOOGLE_SITE_VERIFICATION.replace(/[^\w-]/g, '');
     const indexHtml = readFileSync(path.join(webDir, 'index.html'), 'utf8')
       .replace('</head>', gsv ? `  <meta name="google-site-verification" content="${gsv}" />\n  </head>` : '</head>');
+    const landing = await loadLandingSsr(webDir, [path.join(here, 'ssr', 'landing.js'), path.resolve(here, '../../web/dist-ssr/landing.js')],
+      { priceMinor: ctx.config.PLAN_PRICE_MINOR, currency: 'BRL', trialDays: ctx.config.PLAN_TRIAL_DAYS },
+      (err) => app.log.error({ err }, 'página de vendas pronta indisponível; o navegador vai desenhar'));
     app.setNotFoundHandler((req, reply) => {
       // arquivo de build inexistente (ex.: aba aberta durante um deploy pedindo um chunk antigo):
       // 404 de verdade, nunca o index.html — senão o navegador recebe HTML no lugar de JS
@@ -336,7 +340,7 @@ export async function buildApp(ctx: Ctx): Promise<FastifyInstance> {
         ].join('; '));
         reply.header('Cross-Origin-Opener-Policy', 'same-origin');
         // por rota: robots/canonical/JSON-LD/conteúdo da página inicial, Markdown para agentes e 404 real para rota inexistente
-        return renderSpa(ctx, req, reply, indexHtml);
+        return renderSpa(ctx, req, reply, indexHtml, landing);
       }
       return reply.code(404).send({ error: { code: 'not_found', message: 'Rota não encontrada.' } });
     });

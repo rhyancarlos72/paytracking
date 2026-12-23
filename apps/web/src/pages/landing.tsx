@@ -25,10 +25,13 @@ const brl = (minor: number) => (minor / 100).toLocaleString('pt-BR', { style: 'c
 /** Aparece suavemente ao entrar na tela (respeita "reduzir movimento"). */
 function Reveal({ children, className, delay = 0 }: { children: ReactNode; className?: string; delay?: number }) {
   const ref = useRef<HTMLDivElement>(null);
-  const [shown, setShown] = useState(false);
+  // começa visível (o HTML vem pronto do servidor); só o que está abaixo da tela é escondido para animar ao chegar
+  const [shown, setShown] = useState(true);
   useEffect(() => {
     const el = ref.current;
-    if (!el || !('IntersectionObserver' in window) || matchMedia('(prefers-reduced-motion: reduce)').matches) { setShown(true); return; }
+    if (!el || !('IntersectionObserver' in window) || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    if (el.getBoundingClientRect().top < window.innerHeight) return;
+    setShown(false);
     const io = new IntersectionObserver(([e]) => { if (e?.isIntersecting) { setShown(true); io.disconnect(); } }, { rootMargin: '0px 0px -8% 0px' });
     io.observe(el);
     return () => io.disconnect();
@@ -107,36 +110,51 @@ function Header() {
 /* ---------------- VSL ---------------- */
 
 const VSL_SRC = '/vsl/vsl.mp4';
-const VSL_POSTER = '/vsl/poster.jpg';
+/** 720p, ~1/3 do tamanho: no celular a diferença não aparece e o vídeo começa bem antes. */
+const VSL_SRC_MOBILE = '/vsl/vsl-m.mp4';
+const VSL_POSTER = '/vsl/poster.webp'; // o servidor pré-carrega este arquivo (discovery/landing-ssr.ts)
 /** true quando o vídeo publicado tiver narração: aí ele começa sem som e pede um clique para ouvir. */
 const VSL_HAS_AUDIO = true;
+
+const source = () => (matchMedia('(max-width: 767px)').matches ? VSL_SRC_MOBILE : VSL_SRC);
 
 function Vsl() {
   const ref = useRef<HTMLVideoElement>(null);
   const [state, setState] = useState<'idle' | 'muted' | 'playing'>('idle');
   useEffect(() => {
     const v = ref.current;
-    if (!VSL_HAS_AUDIO || !v || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-    v.muted = true;
-    v.play().then(() => setState('muted')).catch(() => { /* navegador bloqueou: fica o botão de play */ });
+    const saveData = (navigator as { connection?: { saveData?: boolean } }).connection?.saveData;
+    if (!VSL_HAS_AUDIO || !v || saveData || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    // só depois que a página carregou: o vídeo não disputa a internet com o texto, a capa e o pixel
+    let t: ReturnType<typeof setTimeout> | undefined;
+    const auto = () => {
+      t = setTimeout(() => {
+        if (v.src) return; // a pessoa já deu play
+        v.src = source(); v.muted = true;
+        v.play().then(() => setState((s) => (s === 'idle' ? 'muted' : s))).catch(() => { /* navegador bloqueou: fica o botão de play */ });
+      }, 400);
+    };
+    if (document.readyState === 'complete') auto(); else window.addEventListener('load', auto, { once: true });
+    return () => { clearTimeout(t); window.removeEventListener('load', auto); };
   }, []);
   const start = () => {
     const v = ref.current; if (!v) return;
-    v.currentTime = 0; v.muted = false; v.loop = false; v.controls = true;
+    if (v.src) v.currentTime = 0; else v.src = source();
+    v.muted = false; v.loop = false; v.controls = true;
     void v.play(); setState('playing');
   };
   return (
     <div className="relative mx-auto w-full max-w-4xl">
       <div className="pointer-events-none absolute -inset-6 rounded-[40px] bg-gradient-to-tr from-[#7c3aed]/50 via-[#2563eb]/30 to-cyan-400/30 blur-3xl" aria-hidden />
       <div className="relative aspect-video overflow-hidden rounded-[22px] border border-white/15 bg-black shadow-[0_40px_100px_-30px_rgba(0,0,0,.9)] ring-1 ring-white/5">
-        <video ref={ref} className="h-full w-full object-cover" src={VSL_SRC} poster={VSL_POSTER} playsInline preload="metadata" loop={state === 'muted'}
+        <video ref={ref} className="h-full w-full object-cover" poster={VSL_POSTER} playsInline preload="none" loop={state === 'muted'}
           aria-label="Vídeo: como o PayTracking mostra qual anúncio realmente vende" />
         {state !== 'playing' && (
           <button type="button" onClick={start} className="group absolute inset-0 flex flex-col items-center justify-center gap-4 bg-gradient-to-t from-black/50 via-black/10 to-transparent"
             aria-label={state === 'muted' ? 'Ativar o som e assistir do começo' : 'Assistir ao vídeo'}>
             {state === 'muted' ? (
-              <span className="flex items-center gap-3 rounded-2xl bg-[#6d4aff] px-6 py-4 text-[17px] font-bold text-white shadow-[0_20px_50px_-10px_rgba(109,74,255,.9)] transition group-hover:scale-105">
-                <Volume2 className="h-6 w-6" aria-hidden />Seu vídeo já começou · clique para ouvir
+              <span key="som" className="flex items-center gap-2.5 whitespace-nowrap rounded-2xl bg-[#6d4aff] px-4 py-3 text-[15px] font-bold sm:gap-3 sm:px-6 sm:py-4 sm:text-[17px] text-white shadow-[0_20px_50px_-10px_rgba(109,74,255,.9)] transition group-hover:scale-105">
+                <Volume2 className="h-5 w-5 sm:h-6 sm:w-6" aria-hidden /><span className="sm:hidden">Toque para ouvir</span><span className="hidden sm:inline">Seu vídeo já começou · clique para ouvir</span>
               </span>
             ) : (
               <>
@@ -164,8 +182,8 @@ function Hero({ plan }: { plan?: Plan }) {
   const days = plan?.trialDays ?? 7;
   return (
     <section id="topo" className="relative overflow-hidden bg-[#07060f] pb-24 pt-28 text-white sm:pb-28 sm:pt-36">
-      <div className="pointer-events-none absolute -left-40 -top-40 h-[620px] w-[620px] animate-drift rounded-full bg-[#7c3aed]/35 blur-[140px]" aria-hidden />
-      <div className="pointer-events-none absolute -right-40 top-60 h-[520px] w-[520px] animate-drift rounded-full bg-[#2563eb]/30 blur-[140px] [animation-delay:-8s]" aria-hidden />
+      <div className="pointer-events-none absolute -left-40 -top-40 h-[760px] w-[760px] animate-drift bg-[radial-gradient(closest-side,rgba(124,58,237,.38),transparent)]" aria-hidden />
+      <div className="pointer-events-none absolute -right-40 top-60 h-[660px] w-[660px] animate-drift bg-[radial-gradient(closest-side,rgba(37,99,235,.34),transparent)] [animation-delay:-8s]" aria-hidden />
       <div className="grid-fade opacity-50 [--fg:255_255_255]" aria-hidden />
       <div className="relative mx-auto max-w-5xl px-4 text-center sm:px-6">
         <Reveal>
@@ -203,7 +221,7 @@ function Hero({ plan }: { plan?: Plan }) {
           {PLATFORMS.map((p) => (
             <li key={p.name} className="flex items-center gap-2.5 rounded-2xl border border-white/10 bg-white/[0.05] py-2 pl-2 pr-4 text-sm font-semibold text-white/85">
               <span className="flex h-8 w-8 items-center justify-center overflow-hidden rounded-lg bg-white" aria-hidden>
-                <img src={p.src} alt="" className={p.fill ? 'h-full w-full object-cover' : 'h-[70%] w-[70%] object-contain'} />
+                <img src={p.src} alt="" width={32} height={32} decoding="async" className={p.fill ? 'h-full w-full object-cover' : 'h-[70%] w-[70%] object-contain'} />
               </span>{p.name}
             </li>
           ))}
@@ -223,11 +241,12 @@ function Hero({ plan }: { plan?: Plan }) {
 
 function CountUp({ to, className }: { to: number; className?: string }) {
   const ref = useRef<HTMLSpanElement>(null);
-  const [n, setN] = useState(0);
+  const [n, setN] = useState(to);
   useEffect(() => {
     const el = ref.current;
-    if (!el || !('IntersectionObserver' in window) || matchMedia('(prefers-reduced-motion: reduce)').matches) { setN(to); return; }
+    if (!el || !('IntersectionObserver' in window) || matchMedia('(prefers-reduced-motion: reduce)').matches || el.getBoundingClientRect().top < window.innerHeight) { setN(to); return; }
     let raf = 0;
+    setN(0);
     const io = new IntersectionObserver(([e]) => {
       if (!e?.isIntersecting) return;
       io.disconnect();
