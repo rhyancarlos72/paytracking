@@ -96291,7 +96291,6 @@ function integrationRoutes(app, ctx) {
     const a = requireRole(req, "admin");
     const b = parse5(updateSchema.extend({ provider: external_exports.enum(PROVIDERS) }), req.body);
     const ad = ADAPTERS[b.provider];
-    if (ad.requiresSecret && !b.secret) throw badRequest(`${ad.label} exige o segredo/token do webhook (${ad.authMethod}).`);
     await assertPixel(a.org.id, b.defaultPixelId);
     const token = integrationToken();
     const r = await ctx.db.query(
