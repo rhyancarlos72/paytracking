@@ -1,7 +1,53 @@
+import clsx from 'clsx';
+import { PlayCircle } from 'lucide-react';
+import { useState } from 'react';
 import { PageHeader } from '../components/shell';
 import { useSupport, whatsappUrl, WhatsAppIcon } from '../components/support';
 import { Card } from '../components/ui';
 import { useSession } from '../lib/session';
+
+/** Tutoriais em vídeo (public/tutoriais). `narrado: false` = só legendas, até a narração ficar pronta. */
+const TUTORIALS: Array<{ id: string; title: string; desc: string; min: string; narrado: boolean }> = [
+  { id: '01-como-instalar-o-pixel', title: 'Como instalar o pixel', desc: 'Cadastre o pixel, cole o código no <head> da página e teste.', min: '2:22', narrado: true },
+  { id: '02-como-conectar-a-kiwify', title: 'Como conectar a plataforma de pagamento', desc: 'Exemplo com a Kiwify: webhook, segredo e a primeira venda. Vale para Hotmart, Cakto, Kirvano e GG Checkout.', min: '2:03', narrado: true },
+  { id: '03-parametros-de-url-nos-anuncios', title: 'Parâmetros de URL nos anúncios', desc: 'Para cada venda chegar com a campanha, o conjunto e o anúncio certos.', min: '1:37', narrado: false },
+  { id: '04-como-conectar-o-meta-ads', title: 'Como conectar o Meta Ads', desc: 'Gasto, ROAS e lucro de cada campanha ao lado das vendas.', min: '1:21', narrado: true },
+  { id: '05-campanhas-roas-e-lucro', title: 'Campanhas, ROAS e lucro', desc: 'Como ler o Resumo e a tela de Campanhas para decidir onde investir.', min: '2:25', narrado: false },
+];
+
+function Tutorials() {
+  const [cur, setCur] = useState(0);
+  const t = TUTORIALS[cur]!;
+  return (
+    <section className="card overflow-hidden p-0" aria-labelledby="tutoriais">
+      <div className="flex items-center justify-between gap-3 px-5 pb-3 pt-5">
+        <div><h2 id="tutoriais" className="text-[17px] font-semibold">Tutoriais em vídeo</h2><p className="text-[13px] text-muted">Passo a passo de cada integração, do pixel ao lucro por campanha.</p></div>
+      </div>
+      <div className="grid gap-0 lg:grid-cols-[1fr_300px]">
+        <div className="bg-black">
+          <video key={t.id} className="aspect-video w-full" src={`/tutoriais/${t.id}.mp4`} poster={`/tutoriais/${t.id}.jpg`} controls playsInline preload="metadata" aria-label={`Tutorial: ${t.title}`} />
+        </div>
+        <ol className="max-h-[420px] divide-y divide-border overflow-y-auto border-t border-border lg:border-l lg:border-t-0">
+          {TUTORIALS.map((x, i) => (
+            <li key={x.id}>
+              <button type="button" onClick={() => setCur(i)} aria-current={i === cur}
+                className={clsx('flex w-full gap-3 px-4 py-3 text-left transition', i === cur ? 'bg-primary/[0.08]' : 'hover:bg-surface-2/60')}>
+                <span className={clsx('mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-xs font-bold', i === cur ? 'bg-primary text-white' : 'bg-surface-2 text-muted')}>
+                  {i === cur ? <PlayCircle className="h-4 w-4" aria-hidden /> : i + 1}
+                </span>
+                <span className="min-w-0">
+                  <span className="block text-sm font-semibold leading-snug">{x.title}</span>
+                  <span className="mt-0.5 block text-xs text-muted">{x.min}{x.narrado ? '' : ' · com legendas'}</span>
+                </span>
+              </button>
+            </li>
+          ))}
+        </ol>
+      </div>
+      <p className="border-t border-border px-5 py-3 text-[13px] text-muted">{t.desc}</p>
+    </section>
+  );
+}
 
 const SECTIONS: Array<{ q: string; a: string[] }> = [
   { q: 'Como uma venda vira Purchase na Meta?', a: [
@@ -39,7 +85,8 @@ export default function HelpPage() {
   return (
     <>
       <PageHeader title="Ajuda" description="Como o PayTracking funciona e como resolver os problemas mais comuns." />
-      <div className="max-w-3xl space-y-3">
+      <div className="max-w-4xl space-y-3">
+        <Tutorials />
         {support?.whatsapp && (
           <section className="card flex flex-wrap items-center justify-between gap-4 p-5">
             <div className="flex items-center gap-3.5">

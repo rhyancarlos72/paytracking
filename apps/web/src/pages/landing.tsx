@@ -2,11 +2,11 @@ import { useQuery } from '@tanstack/react-query';
 import clsx from 'clsx';
 import {
   ArrowRight, BadgeCheck, Bell, Check, ChevronDown, CircleDollarSign, Code2, Coins, Layers, LineChart, Lock, Menu,
-  MousePointerClick, Plug, Repeat, ShieldCheck, Smartphone, Sparkles, Target, Users, X, Zap,
+  MousePointerClick, Play, Plug, Repeat, ShieldCheck, Smartphone, Sparkles, Target, Users, Volume2, X,
 } from 'lucide-react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
-import { Logo, LogoMark } from '../components/logo';
+import { Logo } from '../components/logo';
 import { get } from '../lib/api';
 import { SupportButton } from '../components/support';
 import { usePlatformPixel } from '../lib/platform-pixel';
@@ -63,7 +63,7 @@ function CTA({ children = 'Começar teste grátis', className, size = 'lg' }: { 
 
 /* ---------------- topo ---------------- */
 
-const NAV = [['#vantagens', 'Vantagens'], ['#como-funciona', 'Como funciona'], ['#comparativo', 'Comparativo'], ['#preco', 'Preço'], ['#duvidas', 'Dúvidas']] as const;
+const NAV = [['#painel', 'O painel'], ['#vantagens', 'Vantagens'], ['#como-funciona', 'Como funciona'], ['#calculadora', 'Calculadora'], ['#preco', 'Preço'], ['#duvidas', 'Dúvidas']] as const;
 
 function Header() {
   const [open, setOpen] = useState(false);
@@ -104,156 +104,170 @@ function Header() {
   );
 }
 
+/* ---------------- VSL ---------------- */
+
+const VSL_SRC = '/vsl/vsl.mp4';
+const VSL_POSTER = '/vsl/poster.jpg';
+/** true quando o vídeo publicado tiver narração: aí ele começa sem som e pede um clique para ouvir. */
+const VSL_HAS_AUDIO = false;
+
+function Vsl() {
+  const ref = useRef<HTMLVideoElement>(null);
+  const [state, setState] = useState<'idle' | 'muted' | 'playing'>('idle');
+  useEffect(() => {
+    const v = ref.current;
+    if (!VSL_HAS_AUDIO || !v || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    v.muted = true;
+    v.play().then(() => setState('muted')).catch(() => { /* navegador bloqueou: fica o botão de play */ });
+  }, []);
+  const start = () => {
+    const v = ref.current; if (!v) return;
+    v.currentTime = 0; v.muted = false; v.loop = false; v.controls = true;
+    void v.play(); setState('playing');
+  };
+  return (
+    <div className="relative mx-auto w-full max-w-4xl">
+      <div className="pointer-events-none absolute -inset-6 rounded-[40px] bg-gradient-to-tr from-[#7c3aed]/50 via-[#2563eb]/30 to-cyan-400/30 blur-3xl" aria-hidden />
+      <div className="relative aspect-video overflow-hidden rounded-[22px] border border-white/15 bg-black shadow-[0_40px_100px_-30px_rgba(0,0,0,.9)] ring-1 ring-white/5">
+        <video ref={ref} className="h-full w-full object-cover" src={VSL_SRC} poster={VSL_POSTER} playsInline preload="metadata" loop={state === 'muted'}
+          aria-label="Vídeo: como o PayTracking mostra qual anúncio realmente vende" />
+        {state !== 'playing' && (
+          <button type="button" onClick={start} className="group absolute inset-0 flex flex-col items-center justify-center gap-4 bg-gradient-to-t from-black/50 via-black/10 to-transparent"
+            aria-label={state === 'muted' ? 'Ativar o som e assistir do começo' : 'Assistir ao vídeo'}>
+            {state === 'muted' ? (
+              <span className="flex items-center gap-3 rounded-2xl bg-[#6d4aff] px-6 py-4 text-[17px] font-bold text-white shadow-[0_20px_50px_-10px_rgba(109,74,255,.9)] transition group-hover:scale-105">
+                <Volume2 className="h-6 w-6" aria-hidden />Seu vídeo já começou · clique para ouvir
+              </span>
+            ) : (
+              <>
+                <span className="flex h-20 w-20 items-center justify-center rounded-full bg-white text-[#5b3df5] shadow-[0_0_0_14px_rgba(255,255,255,.14),0_20px_60px_-10px_rgba(109,74,255,.9)] transition duration-300 group-hover:scale-110 sm:h-24 sm:w-24">
+                  <Play className="ml-1.5 h-9 w-9 fill-current sm:h-10 sm:w-10" aria-hidden />
+                </span>
+                <span className="rounded-full bg-black/60 px-4 py-1.5 text-sm font-semibold text-white backdrop-blur">Assista · 2 minutos</span>
+              </>
+            )}
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
+
 /* ---------------- herói ---------------- */
 
-/** Peça visual do herói: a marca em vidro, com brilho e os avisos do produto em órbita. */
-function BrandMock() {
-  return (
-    <div className="relative mx-auto aspect-square w-full max-w-[500px]" aria-hidden>
-      <div className="absolute inset-[8%] rounded-full bg-[radial-gradient(circle,rgba(139,92,246,.55),rgba(109,40,217,.12)_55%,transparent_70%)] blur-2xl" />
-      <div className="absolute inset-[4%] rounded-full border border-white/[0.07]" />
-      <div className="absolute inset-[16%] animate-[spin_40s_linear_infinite] rounded-full border border-dashed border-blue-300/20" />
-      <div className="absolute inset-[22%] rounded-[34%] border border-white/15 bg-gradient-to-b from-white/[0.10] to-white/[0.02] shadow-[0_30px_80px_-20px_rgba(109,74,255,.65),inset_0_1px_0_rgba(255,255,255,.18)] backdrop-blur-xl">
-        <LogoMark onDark className="absolute inset-[14%] h-[72%] w-[72%] drop-shadow-[0_0_30px_rgba(167,139,250,.65)]" />
-      </div>
-      <div className="absolute left-0 top-[6%] w-[236px] animate-float rounded-2xl border border-white/10 bg-[#121027]/90 p-3 shadow-2xl backdrop-blur-xl sm:-left-6">
-        <div className="flex items-center gap-3">
-          <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-emerald-400/15 text-emerald-300"><Bell className="h-4 w-4" /></span>
-          <div className="min-w-0"><p className="whitespace-nowrap text-[13px] font-semibold text-white">Venda aprovada! R$ 197,00</p><p className="text-[11px] text-white/55">Campanha Black · PIX</p></div>
-        </div>
-      </div>
-      <div className="absolute right-0 top-[44%] animate-float rounded-2xl border border-white/10 bg-[#121027]/90 px-4 py-3 shadow-2xl backdrop-blur-xl [animation-delay:-2s] sm:-right-4">
-        <p className="text-[11px] text-white/55">ROAS hoje</p>
-        <p className="font-display text-xl font-extrabold text-white">4,2<span className="ml-1 text-sm font-semibold text-emerald-300">▲</span></p>
-      </div>
-      <div className="absolute bottom-[6%] left-[8%] animate-float rounded-full border border-white/10 bg-[#121027]/90 px-4 py-2 text-xs text-white/85 shadow-xl backdrop-blur-xl [animation-delay:-4s]">
-        <Zap className="mr-1.5 inline h-3.5 w-3.5 text-blue-300" />Purchase entregue à Meta
-      </div>
-    </div>
-  );
-}
-
-/** Mockup do painel (valores de exemplo). */
-function DashboardMock() {
-  const bars = [38, 52, 44, 63, 58, 72, 66, 84, 78, 92, 88, 100];
-  const rows: Array<[string, string, string]> = [['Campanha Black · Criativo 03', 'R$ 1.182,00', '5,1'], ['Remarketing 7 dias', 'R$ 985,00', '4,4'], ['Lookalike compradores', 'R$ 591,00', '3,2']];
-  return (
-    <div className="relative mx-auto w-full max-w-5xl" aria-hidden>
-      <div className="absolute -inset-8 rounded-[40px] bg-gradient-to-tr from-[#2563eb]/35 via-sky-500/10 to-cyan-400/25 blur-3xl" />
-      <div className="relative overflow-hidden rounded-[26px] border border-white/10 bg-white/[0.05] p-2 shadow-2xl backdrop-blur-xl">
-        <div className="rounded-[20px] border border-white/10 bg-[#0d0b1d]/95">
-          <div className="flex items-center justify-between border-b border-white/10 px-5 py-3.5">
-            <Logo onDark markClassName="h-6 w-6" textClassName="text-[14px]" />
-            <div className="flex gap-1.5"><span className="h-2.5 w-2.5 rounded-full bg-white/15" /><span className="h-2.5 w-2.5 rounded-full bg-white/15" /><span className="h-2.5 w-2.5 rounded-full bg-white/15" /></div>
-          </div>
-          <div className="grid gap-4 p-5 md:grid-cols-[1.4fr_1fr]">
-            <div className="rounded-2xl bg-white/[0.03] p-5">
-              <div className="flex items-start justify-between">
-                <div><p className="text-xs text-white/55">Receita confirmada · hoje</p><p className="mt-1 font-display text-[30px] font-extrabold tracking-tight text-white">R$ 3.546,00</p></div>
-                <span className="rounded-full bg-emerald-400/15 px-2.5 py-1 text-xs font-semibold text-emerald-300">ROAS 4,2</span>
-              </div>
-              <div className="mt-5 flex h-32 items-end gap-1.5">
-                {bars.map((h, i) => <div key={i} className="flex-1 rounded-t-md bg-gradient-to-t from-[#2563eb]/60 to-[#38bdf8]" style={{ height: `${h}%`, opacity: 0.45 + i * 0.045 }} />)}
-              </div>
-              <div className="mt-5 grid grid-cols-3 gap-2 text-center">
-                {[['Vendas', '18'], ['Investido', 'R$ 842'], ['Purchase na Meta', '18/18']].map(([k, v]) => (
-                  <div key={k} className="rounded-xl bg-white/[0.04] px-2 py-2.5"><p className="text-[11px] text-white/50">{k}</p><p className="mt-0.5 text-sm font-semibold text-white">{v}</p></div>
-                ))}
-              </div>
-            </div>
-            <div className="rounded-2xl bg-white/[0.03] p-5">
-              <p className="text-xs font-semibold uppercase tracking-wider text-white/45">Campanhas que mais venderam</p>
-              <ul className="mt-4 space-y-3">
-                {rows.map(([n, v, r]) => (
-                  <li key={n} className="flex items-center justify-between gap-3 rounded-xl bg-white/[0.04] px-3.5 py-3">
-                    <div className="min-w-0"><p className="truncate text-[13px] font-medium text-white">{n}</p><p className="text-[11px] text-white/50">{v}</p></div>
-                    <span className="shrink-0 rounded-lg bg-blue-400/15 px-2 py-1 text-xs font-bold text-blue-200">ROAS {r}</span>
-                  </li>
-                ))}
-              </ul>
-            </div>
-          </div>
-        </div>
-      </div>
-    </div>
-  );
-}
+const PLATFORMS: Array<{ name: string; src?: string; fill?: boolean }> = [
+  { name: 'Hotmart', src: '/brands/hotmart.svg' }, { name: 'Kiwify', src: '/brands/kiwify.svg' }, { name: 'Kirvano', src: '/brands/kirvano.png' },
+  { name: 'Cakto', src: '/brands/cakto.svg' }, { name: 'GG Checkout', src: '/brands/ggcheckout.png', fill: true }, { name: 'Lowify', src: '/brands/lowify.png', fill: true },
+];
 
 function Hero({ plan }: { plan?: Plan }) {
+  const days = plan?.trialDays ?? 7;
   return (
-    <section id="topo" className="relative overflow-hidden bg-[#07060f] pb-24 pt-32 text-white sm:pb-32 sm:pt-40">
-      <div className="pointer-events-none absolute -left-40 -top-40 h-[560px] w-[560px] animate-drift rounded-full bg-[#2563eb]/35 blur-[130px]" aria-hidden />
-      <div className="pointer-events-none absolute -right-40 top-40 h-[480px] w-[480px] animate-drift rounded-full bg-cyan-400/15 blur-[130px] [animation-delay:-8s]" aria-hidden />
+    <section id="topo" className="relative overflow-hidden bg-[#07060f] pb-24 pt-28 text-white sm:pb-28 sm:pt-36">
+      <div className="pointer-events-none absolute -left-40 -top-40 h-[620px] w-[620px] animate-drift rounded-full bg-[#7c3aed]/35 blur-[140px]" aria-hidden />
+      <div className="pointer-events-none absolute -right-40 top-60 h-[520px] w-[520px] animate-drift rounded-full bg-[#2563eb]/30 blur-[140px] [animation-delay:-8s]" aria-hidden />
       <div className="grid-fade opacity-50 [--fg:255_255_255]" aria-hidden />
-      <div className="relative mx-auto grid max-w-6xl items-center gap-16 px-4 sm:px-6 lg:grid-cols-[1.05fr_1fr]">
-        <div>
-          <Reveal>
-            <span className="inline-flex items-center gap-2 rounded-full border border-white/15 bg-white/[0.06] px-3.5 py-1.5 text-[13px] font-medium text-white/85">
-              <Sparkles className="h-3.5 w-3.5 text-blue-300" />{plan?.trialDays ?? 7} dias grátis · sem cartão de crédito
-            </span>
-          </Reveal>
-          <Reveal delay={80}>
-            <h1 className="mt-6 text-[42px] font-extrabold leading-[1.02] tracking-[-0.035em] sm:text-[62px]">
-              Saiba qual anúncio{' '}
-              <span className="bg-gradient-to-r from-blue-300 via-sky-200 to-cyan-200 bg-clip-text text-transparent">realmente vende.</span>
-            </h1>
-          </Reveal>
-          <Reveal delay={160}>
-            <p className="mt-6 max-w-xl text-[18px] leading-relaxed text-white/70">
-              O PayTracking liga cada venda aprovada ao anúncio que a trouxe e entrega a conversão certa para a Meta.
-              <b className="font-semibold text-white"> Preço fixo por mês, vendas ilimitadas e zero taxa por venda.</b>
-            </p>
-          </Reveal>
-          <Reveal delay={240}>
-            <div className="mt-9 flex flex-col gap-3 sm:flex-row sm:items-center">
-              <CTA>Começar meus {plan?.trialDays ?? 7} dias grátis</CTA>
-              <a href="#como-funciona" className="inline-flex h-14 items-center justify-center gap-2 rounded-2xl border border-white/15 px-6 text-[15px] font-medium text-white/90 transition hover:bg-white/[0.06]">Ver como funciona</a>
-            </div>
-          </Reveal>
-          <Reveal delay={320}>
-            <ul className="mt-8 flex flex-wrap gap-x-6 gap-y-2 text-sm text-white/65">
-              {['Vendas ilimitadas', 'Sem taxa por venda', 'Cancele quando quiser'].map((t) => (
+      <div className="relative mx-auto max-w-5xl px-4 text-center sm:px-6">
+        <Reveal>
+          <span className="inline-flex items-center gap-2 rounded-full border border-white/15 bg-white/[0.06] px-3.5 py-1.5 text-[13px] font-medium text-white/85">
+            <span className="relative flex h-2 w-2"><span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75" /><span className="relative inline-flex h-2 w-2 rounded-full bg-emerald-400" /></span>
+            Para quem anuncia na Meta e vende no Brasil
+          </span>
+        </Reveal>
+        <Reveal delay={80}>
+          <h1 className="mx-auto mt-6 max-w-4xl text-[40px] font-extrabold leading-[1.02] tracking-[-0.035em] sm:text-[64px]">
+            Pare de escalar no escuro.{' '}
+            <span className="bg-gradient-to-r from-violet-300 via-blue-200 to-cyan-200 bg-clip-text text-transparent">Saiba qual anúncio realmente vende.</span>
+          </h1>
+        </Reveal>
+        <Reveal delay={160}>
+          <p className="mx-auto mt-6 max-w-2xl text-[17px] leading-relaxed text-white/70 sm:text-[19px]">
+            O PayTracking liga cada venda <b className="font-semibold text-white">aprovada</b> ao anúncio que trouxe o cliente e entrega a venda certa para a Meta, pelo navegador e pelo servidor.
+          </p>
+        </Reveal>
+        <Reveal delay={240} className="mt-10"><Vsl /></Reveal>
+        <Reveal delay={320}>
+          <div className="mt-10 flex flex-col items-center gap-4">
+            <CTA className="w-full max-w-md sm:w-auto">Começar meus {days} dias grátis</CTA>
+            <ul className="flex flex-wrap justify-center gap-x-6 gap-y-2 text-sm text-white/65">
+              {['Sem cartão de crédito', `${plan ? brl(plan.priceMinor) : 'Preço fixo'}/mês depois do teste`, 'Vendas ilimitadas', 'Zero taxa por venda'].map((t) => (
                 <li key={t} className="flex items-center gap-2"><Check className="h-4 w-4 text-emerald-300" aria-hidden />{t}</li>
               ))}
             </ul>
-          </Reveal>
-        </div>
-        <Reveal delay={200}><BrandMock /></Reveal>
+          </div>
+        </Reveal>
       </div>
-      <Reveal className="relative mx-auto mt-24 max-w-5xl px-4 sm:px-6">
-        <p className="text-center text-xs font-semibold uppercase tracking-[0.16em] text-white/45">Funciona com</p>
-        <ul className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
-          {['Hotmart', 'Kiwify', 'Kirvano', 'Cakto', 'Checkout próprio (PHP)', 'Meta Ads', 'Pixel + Conversions API'].map((n) => (
-            <li key={n} className="rounded-full border border-white/10 bg-white/[0.04] px-4 py-2 text-sm font-medium text-white/75">{n}</li>
+      <Reveal className="relative mx-auto mt-20 max-w-5xl px-4 sm:px-6">
+        <p className="text-center text-xs font-semibold uppercase tracking-[0.16em] text-white/45">Funciona com a sua plataforma</p>
+        <ul className="mt-6 flex flex-wrap items-center justify-center gap-3">
+          {PLATFORMS.map((p) => (
+            <li key={p.name} className="flex items-center gap-2.5 rounded-2xl border border-white/10 bg-white/[0.05] py-2 pl-2 pr-4 text-sm font-semibold text-white/85">
+              <span className="flex h-8 w-8 items-center justify-center overflow-hidden rounded-lg bg-white" aria-hidden>
+                <img src={p.src} alt="" className={p.fill ? 'h-full w-full object-cover' : 'h-[70%] w-[70%] object-contain'} />
+              </span>{p.name}
+            </li>
           ))}
+          <li className="flex items-center gap-2.5 rounded-2xl border border-white/10 bg-white/[0.05] py-2 pl-2 pr-4 text-sm font-semibold text-white/85">
+            <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-gradient-to-br from-blue-500 to-blue-700" aria-hidden><Code2 className="h-4 w-4" /></span>Checkout próprio
+          </li>
+          <li className="flex items-center gap-2.5 rounded-2xl border border-white/10 bg-white/[0.05] py-2 pl-2 pr-4 text-sm font-semibold text-white/85">
+            <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-gradient-to-br from-violet-500 to-indigo-700" aria-hidden><Target className="h-4 w-4" /></span>Meta Ads + Conversions API
+          </li>
         </ul>
       </Reveal>
-      <div className="relative mx-auto mt-28 max-w-6xl px-4 sm:px-6">
-        <Reveal className="mx-auto mb-14 max-w-2xl text-center">
-          <p className="text-sm font-semibold uppercase tracking-[0.14em] text-blue-300">Seu painel</p>
-          <h2 className="mt-3 text-[32px] font-bold leading-[1.1] sm:text-[44px]">Receita, campanha e ROAS na mesma tela</h2>
-          <p className="mt-4 text-[17px] leading-relaxed text-white/65">Cada venda aprovada aparece com a campanha de origem, e a Meta recebe a mesma venda pelo servidor.</p>
-        </Reveal>
-        <Reveal><DashboardMock /></Reveal>
-        <p className="mt-6 text-center text-[11px] text-white/35">Imagem ilustrativa, com valores de exemplo</p>
-      </div>
     </section>
   );
 }
 
 /* ---------------- problema ---------------- */
 
+function CountUp({ to, className }: { to: number; className?: string }) {
+  const ref = useRef<HTMLSpanElement>(null);
+  const [n, setN] = useState(0);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el || !('IntersectionObserver' in window) || matchMedia('(prefers-reduced-motion: reduce)').matches) { setN(to); return; }
+    let raf = 0;
+    const io = new IntersectionObserver(([e]) => {
+      if (!e?.isIntersecting) return;
+      io.disconnect();
+      const t0 = performance.now();
+      const step = (t: number) => { const k = Math.min(1, (t - t0) / 1400); setN(Math.round(to * (1 - Math.pow(1 - k, 3)))); if (k < 1) raf = requestAnimationFrame(step); };
+      raf = requestAnimationFrame(step);
+    });
+    io.observe(el);
+    return () => { io.disconnect(); cancelAnimationFrame(raf); };
+  }, [to]);
+  return <span ref={ref} className={className}>{n}</span>;
+}
+
 function Problem() {
   const items = [
-    { icon: <Target className="h-5 w-5" />, t: 'Venda que não aparece', d: 'Bloqueadores, navegação privada e restrições do iPhone fazem o Pixel do navegador perder conversões. A Meta otimiza às cegas.' },
+    { icon: <Target className="h-5 w-5" />, t: 'Venda que não aparece', d: 'Bloqueadores, aba anônima e as restrições do iPhone fazem o Pixel do navegador perder conversões. A Meta otimiza às cegas.' },
     { icon: <Coins className="h-5 w-5" />, t: 'Purchase que não foi pago', d: 'PIX gerado não é venda. Quando a conversão dispara antes do pagamento, a campanha aprende com quem nunca pagou.' },
-    { icon: <LineChart className="h-5 w-5" />, t: 'ROAS que não bate', d: 'Gasto em um lugar, vendas em outro, moedas diferentes. Sem número confiável, escalar vira aposta.' },
+    { icon: <LineChart className="h-5 w-5" />, t: 'ROAS que não bate', d: 'Gasto em um lugar, vendas em outro. Você pausa o anúncio que vende e escala o que só gasta.' },
   ];
   return (
     <section className="relative bg-bg py-24 sm:py-32">
-      <SectionTitle eyebrow="O problema" title={<>Você está tomando decisão com <span className="text-primary">dado incompleto</span></>}
+      <SectionTitle eyebrow="O problema" title={<>Seus números <span className="text-err">não batem</span>. E isso custa caro.</>}
         sub="Se a Meta não recebe as vendas certas, ela não sabe quem é o seu comprador. E você não sabe qual anúncio escalar." />
-      <div className="mx-auto mt-14 grid max-w-6xl gap-5 px-4 sm:px-6 md:grid-cols-3">
+      <Reveal className="mx-auto mt-14 max-w-4xl px-4 sm:px-6">
+        <div className="grid items-center gap-4 sm:grid-cols-[1fr_auto_1fr]">
+          <div className="rounded-3xl border border-border bg-surface p-7 text-center shadow-sm">
+            <p className="text-sm font-medium text-muted">Gerenciador de Anúncios</p>
+            <p className="mt-2 font-display text-[72px] font-extrabold leading-none tracking-tight"><CountUp to={8} /></p>
+            <p className="mt-1 text-muted">compras</p>
+          </div>
+          <p className="text-center font-display text-[64px] font-extrabold text-err" aria-label="diferente de">≠</p>
+          <div className="rounded-3xl border border-ok/30 bg-ok/[0.06] p-7 text-center shadow-sm">
+            <p className="text-sm font-medium text-muted">Plataforma de pagamento</p>
+            <p className="mt-2 font-display text-[72px] font-extrabold leading-none tracking-tight text-ok"><CountUp to={14} /></p>
+            <p className="mt-1 text-muted">vendas aprovadas</p>
+          </div>
+        </div>
+        <p className="mt-3 text-center text-xs text-subtle">Exemplo ilustrativo de uma situação comum</p>
+      </Reveal>
+      <div className="mx-auto mt-12 grid max-w-6xl gap-5 px-4 sm:px-6 md:grid-cols-3">
         {items.map((x, i) => (
           <Reveal key={x.t} delay={i * 90}>
             <div className="h-full rounded-3xl border border-border bg-surface p-7 shadow-sm">
@@ -264,6 +278,65 @@ function Problem() {
           </Reveal>
         ))}
       </div>
+    </section>
+  );
+}
+
+/* ---------------- vitrine do painel ---------------- */
+
+const SHOWCASE = [
+  { id: 'resumo', label: 'Resumo', src: '/landing/dash.webp', t: 'Faturamento aprovado, investimento, ROAS e lucro', d: 'Só entra venda que o gateway confirmou. PIX gerado e não pago fica separado, em pendentes.' },
+  { id: 'campanhas', label: 'Campanhas', src: '/landing/camp.webp', t: 'ROAS real de cada campanha', d: 'Gasto da Meta lado a lado com as vendas confirmadas, com selo de excelente, lucrativo ou no limite.' },
+  { id: 'anuncios', label: 'Anúncios', src: '/landing/ads.webp', t: 'Qual criativo dá lucro e qual dá prejuízo', d: 'Pause ou duplique o anúncio ali mesmo, sem abrir o Gerenciador.' },
+  { id: 'vendas', label: 'Vendas', src: '/landing/vendas.webp', t: 'Cada venda com a campanha de origem', d: 'Valor, status, plataforma e a campanha que trouxe o cliente, em tempo real.' },
+] as const;
+
+function Showcase() {
+  const [i, setI] = useState(0);
+  const [auto, setAuto] = useState(true);
+  useEffect(() => {
+    if (!auto || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    const id = setInterval(() => setI((x) => (x + 1) % SHOWCASE.length), 6000);
+    return () => clearInterval(id);
+  }, [auto]);
+  const s = SHOWCASE[i]!;
+  return (
+    <section id="painel" className="relative scroll-mt-16 overflow-hidden bg-[#07060f] py-24 text-white sm:py-32">
+      <div className="pointer-events-none absolute left-1/2 top-10 h-[420px] w-[900px] -translate-x-1/2 rounded-full bg-[#7c3aed]/25 blur-[140px]" aria-hidden />
+      <Reveal className="relative mx-auto max-w-2xl px-4 text-center">
+        <p className="text-sm font-semibold uppercase tracking-[0.14em] text-violet-300">Por dentro do painel</p>
+        <h2 className="mt-3 text-[32px] font-bold leading-[1.1] sm:text-[44px]">Tudo o que você precisa para decidir onde investir</h2>
+      </Reveal>
+      <Reveal className="relative mx-auto mt-10 max-w-6xl px-4 sm:px-6">
+        <div role="tablist" aria-label="Telas do painel" className="mx-auto flex w-fit max-w-full gap-1 overflow-x-auto rounded-2xl border border-white/10 bg-white/[0.04] p-1.5">
+          {SHOWCASE.map((x, k) => (
+            <button key={x.id} role="tab" aria-selected={k === i} aria-controls="painel-tela" onClick={() => { setI(k); setAuto(false); }}
+              className={clsx('whitespace-nowrap rounded-xl px-4 py-2 text-sm font-semibold transition sm:px-5', k === i ? 'bg-white text-[#0b0a17] shadow' : 'text-white/70 hover:text-white')}>
+              {x.label}
+            </button>
+          ))}
+        </div>
+        <div className="relative mt-8">
+          <div className="pointer-events-none absolute -inset-6 rounded-[40px] bg-gradient-to-tr from-[#2563eb]/30 via-violet-500/10 to-cyan-400/20 blur-3xl" aria-hidden />
+          <div id="painel-tela" role="tabpanel" className="relative overflow-hidden rounded-[22px] border border-white/12 bg-[#0d0b1d] shadow-2xl">
+            <div className="flex items-center gap-2 border-b border-white/10 bg-[#12101f] px-4 py-3" aria-hidden>
+              <span className="h-2.5 w-2.5 rounded-full bg-white/15" /><span className="h-2.5 w-2.5 rounded-full bg-white/15" /><span className="h-2.5 w-2.5 rounded-full bg-white/15" />
+              <span className="ml-3 truncate text-xs text-white/40">paytracking.com.br</span>
+            </div>
+            <div className="relative aspect-[16/9]">
+              {SHOWCASE.map((x, k) => (
+                <img key={x.id} src={x.src} alt={k === i ? `Tela ${x.label} do PayTracking (conta de demonstração)` : ''} loading="lazy" decoding="async" width={1800} height={1013}
+                  className={clsx('absolute inset-0 h-full w-full object-cover object-top transition-opacity duration-700', k === i ? 'opacity-100' : 'opacity-0')} />
+              ))}
+            </div>
+          </div>
+        </div>
+        <div className="mx-auto mt-8 max-w-2xl text-center" aria-live="polite">
+          <h3 className="text-[22px] font-bold">{s.t}</h3>
+          <p className="mt-2 text-white/65">{s.d}</p>
+          <p className="mt-4 text-[11px] text-white/35">Conta de demonstração, com valores ilustrativos</p>
+        </div>
+      </Reveal>
     </section>
   );
 }
@@ -307,7 +380,7 @@ function Benefits() {
 
 function HowItWorks() {
   const steps = [
-    { icon: <Plug className="h-5 w-5" />, t: 'Conecte o gateway', d: 'Cole a URL do webhook na Hotmart, Kiwify, Kirvano, Cakto, ou instale o arquivo no seu checkout próprio.' },
+    { icon: <Plug className="h-5 w-5" />, t: 'Conecte o gateway', d: 'Cole a URL do webhook na Hotmart, Kiwify, Kirvano, Cakto, GG Checkout ou Lowify, ou instale o arquivo no seu checkout próprio. Tem vídeo mostrando cada passo.' },
     { icon: <Code2 className="h-5 w-5" />, t: 'Instale o pixel', d: 'Um único código na página de vendas. Leve, assíncrono e sem atrasar o carregamento.' },
     { icon: <Smartphone className="h-5 w-5" />, t: 'Acompanhe e escale', d: 'Cada venda aprovada vira Purchase na Meta e aparece no painel e no celular com a campanha de origem.' },
   ];
@@ -332,6 +405,49 @@ function HowItWorks() {
           </Reveal>
         ))}
       </ol>
+    </section>
+  );
+}
+
+/* ---------------- calculadora ---------------- */
+
+function Calculator({ plan }: { plan?: Plan }) {
+  const [rev, setRev] = useState(30000);
+  const [pct, setPct] = useState(1);
+  const ours = (plan?.priceMinor ?? 4700) / 100;
+  const fee = (rev * pct) / 100;
+  const saved = Math.max(0, (fee - ours) * 12);
+  const money = (v: number) => v.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL', maximumFractionDigits: 0 });
+  return (
+    <section id="calculadora" className="scroll-mt-16 bg-bg pb-24 sm:pb-32">
+      <SectionTitle eyebrow="Faça a conta" title={<>Quanto custa pagar <span className="text-primary">taxa por venda</span>?</>}
+        sub="Muitas ferramentas cobram porcentagem ou por faixa de faturamento: quanto mais você vende, mais paga. Simule com os seus números." />
+      <Reveal className="mx-auto mt-12 max-w-5xl px-4 sm:px-6">
+        <div className="grid overflow-hidden rounded-[28px] border border-border bg-surface shadow-xl md:grid-cols-2">
+          <div className="space-y-8 p-7 sm:p-10">
+            <div>
+              <label htmlFor="calc-rev" className="flex items-baseline justify-between gap-3 text-sm font-semibold">Faturamento por mês<span className="font-display text-xl font-extrabold text-fg">{money(rev)}</span></label>
+              <input id="calc-rev" type="range" min={5000} max={500000} step={5000} value={rev} onChange={(e) => setRev(Number(e.target.value))} className="mt-4 w-full accent-[#6d4aff]" />
+            </div>
+            <div>
+              <label htmlFor="calc-pct" className="flex items-baseline justify-between gap-3 text-sm font-semibold">Taxa da ferramenta atual<span className="font-display text-xl font-extrabold text-fg">{pct.toLocaleString('pt-BR')}%</span></label>
+              <input id="calc-pct" type="range" min={0.25} max={5} step={0.25} value={pct} onChange={(e) => setPct(Number(e.target.value))} className="mt-4 w-full accent-[#6d4aff]" />
+            </div>
+            <div className="grid grid-cols-2 gap-3 text-center">
+              <div className="rounded-2xl bg-err/[0.07] p-4"><p className="text-xs text-muted">Com taxa de {pct.toLocaleString('pt-BR')}%</p><p className="mt-1 font-display text-2xl font-extrabold text-err">{money(fee)}<span className="text-sm font-semibold text-muted">/mês</span></p></div>
+              <div className="rounded-2xl bg-ok/[0.08] p-4"><p className="text-xs text-muted">No PayTracking</p><p className="mt-1 font-display text-2xl font-extrabold text-ok">{money(ours)}<span className="text-sm font-semibold text-muted">/mês</span></p></div>
+            </div>
+          </div>
+          <div className="relative flex flex-col justify-center overflow-hidden bg-[#07060f] p-7 text-white sm:p-10">
+            <div className="pointer-events-none absolute -right-16 -top-16 h-64 w-64 rounded-full bg-emerald-400/25 blur-[90px]" aria-hidden />
+            <p className="relative text-sm font-semibold uppercase tracking-[0.12em] text-white/55">Fica no seu bolso em 12 meses</p>
+            <p className="relative mt-3 font-display text-[54px] font-extrabold leading-none tracking-[-0.04em] text-emerald-300 sm:text-[64px]" aria-live="polite">{money(saved)}</p>
+            <p className="relative mt-4 leading-relaxed text-white/65">No PayTracking o valor é fixo: vendeu 10 ou 10.000, paga {money(ours)} por mês. Sem porcentagem e sem limite de vendas.</p>
+            <CTA className="relative mt-8 w-full">Testar {plan?.trialDays ?? 7} dias grátis</CTA>
+            <p className="relative mt-3 text-center text-[11px] text-white/40">Simulação com os valores que você escolheu acima.</p>
+          </div>
+        </div>
+      </Reveal>
     </section>
   );
 }
@@ -401,7 +517,7 @@ function Pricing({ plan }: { plan?: Plan }) {
   const days = plan?.trialDays ?? 7;
   const included = [
     'Vendas ilimitadas', 'Zero taxa ou porcentagem por venda', 'Pixels e integrações ilimitados', 'Pixel + Conversions API com deduplicação',
-    'Hotmart, Kiwify, Kirvano, Cakto e checkout próprio', 'ROAS com o gasto da Meta Ads', 'Notificação de venda no celular',
+    'Hotmart, Kiwify, Kirvano, Cakto, GG Checkout, Lowify e checkout próprio', 'ROAS com o gasto da Meta Ads', 'Notificação de venda no celular',
     'Equipe com permissões', 'Verificação em duas etapas e login com Google', 'Todas as atualizações incluídas',
   ];
   return (
@@ -450,7 +566,7 @@ function Faq({ plan }: { plan?: Plan }) {
     ['Como funciona o pagamento?', 'É um pagamento único por mês, feito por PIX dentro do painel. Não existe cobrança automática: se não pagar, o acesso ao painel pausa e nada é cobrado (o rastreamento continua funcionando enquanto isso).'],
     ['Tem taxa por venda ou limite de vendas?', 'Não. O valor mensal é fixo e as vendas são ilimitadas. Não cobramos porcentagem sobre o seu faturamento.'],
     ['Funciona com o meu checkout próprio?', 'Sim. Você baixa um arquivo PHP pronto no painel e chama duas funções no seu checkout: quando o PIX é gerado e quando o pagamento é aprovado.'],
-    ['Quais plataformas são suportadas?', 'Hotmart, Kiwify, Kirvano, Cakto e checkout próprio, com Pixel e Conversions API da Meta. A conta de anúncios da Meta pode ser conectada para mostrar o investimento e o ROAS.'],
+    ['Quais plataformas são suportadas?', 'Hotmart, Kiwify, Kirvano, Cakto, GG Checkout, Lowify, Wiapay e checkout próprio, com Pixel e Conversions API da Meta. A conta de anúncios da Meta pode ser conectada para mostrar o investimento e o ROAS.'],
     ['Já uso outra ferramenta. Vou duplicar as vendas na Meta?', 'Não precisa. Ative o modo sombra: o PayTracking registra tudo no painel sem enviar à Meta até você desligar a ferramenta antiga.'],
     ['O pixel deixa minha página lenta?', 'Não. O script é pequeno, carrega de forma assíncrona e é entregue comprimido e em cache. Ele não bloqueia a exibição da página.'],
     ['Meus dados ficam seguros?', 'Tokens e segredos ficam criptografados, o acesso pode exigir verificação em duas etapas e você recebe alerta por e-mail a cada mudança importante na conta.'],
@@ -555,8 +671,10 @@ export default function LandingPage() {
       <main id="conteudo">
         <Hero plan={plan.data} />
         <Problem />
+        <Showcase />
         <Benefits />
         <HowItWorks />
+        <Calculator plan={plan.data} />
         <Comparison />
         <Pricing plan={plan.data} />
         <Faq plan={plan.data} />
