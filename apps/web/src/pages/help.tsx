@@ -57,8 +57,8 @@ const SECTIONS: Array<{ q: string; a: string[] }> = [
   { q: 'Por que a Meta mostra números diferentes dos meus?', a: [
     'A receita confirmada vem dos pagamentos aprovados pelos gateways. Os números da Meta usam a janela de atribuição dela e incluem os Purchases que enviamos. Por isso mostramos os dois lado a lado, sem somar.',
   ] },
-  { q: 'Como evitar InitiateCheckout duplicado?', a: [
-    'Escolha UM modo: no checkout (recomendado) ou no clique do botão da página de vendas. O pixel e a CAPI usam o mesmo event_id e a Meta deduplica o par automaticamente.',
+  { q: 'Como não contar a ida ao checkout em dobro?', a: [
+    'Em Pixels → Instalar script, diga onde o cliente paga. Se for na Kiwify, Hotmart ou outra plataforma, contamos no clique do botão de compra. Se o checkout for seu, contamos quando a página de pagamento abre.', 'Use só um dos dois. O navegador e o servidor enviam o mesmo código de evento (event_id), então a Meta não conta o par duas vezes.',
   ] },
   { q: 'Como as moedas são tratadas?', a: [
     'Cada evento vai à Meta na moeda original da venda. Nos relatórios, tudo é convertido para a moeda da organização pela cotação do dia da venda (Banco Central Europeu). Sem cotação, a venda é marcada como "não convertida" — nunca estimamos.',
@@ -71,7 +71,7 @@ const SECTIONS: Array<{ q: string; a: string[] }> = [
     'Não. Cada transação é única por gateway e o status só avança (pendente → aprovado → reembolsado). Reenvios aparecem como "Duplicado" em Diagnóstico → Webhooks.',
   ] },
   { q: 'Como testar a instalação do pixel?', a: [
-    'Abra sua página com ?pt_test=1 no final da URL. Um painel mostra cada evento disparado e a resposta do servidor. Para validar no Gerenciador de Eventos, preencha o Test Event Code no pixel e remova depois.',
+    'Abra sua página com ?pt_test=1 no final da URL. Um painel mostra cada evento disparado e a resposta do servidor. Para validar no Gerenciador de Eventos, preencha o Código de teste da Meta em Pixels → Editar → Opções avançadas e apague depois.',
   ] },
   { q: 'Formato do webhook do checkout próprio', a: [
     'POST /v1/webhooks/checkout com Authorization: Bearer <token>. Corpo JSON: event (ex.: "paid", "pix_generated", "refunded"), transaction_id, value (reais), currency, customer { email, phone, name, document }, product_id e tracking { fbp, fbc, external_id, purchase_event_id, utm_* }.',

@@ -1,5 +1,5 @@
 import bcrypt from 'bcryptjs';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { API_URL, APP_URL, Client, newAccount, newIntegration, newPixel, setup, type TestEnv, verifyEmail } from './helpers.js';
 
 let env: TestEnv;
@@ -23,6 +23,21 @@ describe('integração criada antes de ter o segredo do gateway', () => {
     expect((await client.patch(`/v1/integrations/${id}`, { secret: 'token-do-gateway' })).data.integration.secretConfigured).toBe(true);
     expect((await send()).statusCode).toBe(200);
     expect((await client.patch(`/v1/integrations/${id}`, { secret: null })).status).toBe(400);
+  });
+});
+
+describe('atividade do pixel (confirma a instalação do script)', () => {
+  it('mostra a última visita sem os parâmetros da URL e só para a própria organização', async () => {
+    const { client } = await newAccount(env);
+    const px = await newPixel(client);
+    const url = `/v1/pixels/${px.id}/activity`;
+    expect((await client.get(url)).data).toEqual({ lastVisitAt: null, lastVisitPage: null, lastCheckoutAt: null });
+    const r = await env.app.inject({ method: 'POST', url: `/v1/collect?k=${px.publicKey}`, headers: { 'content-type': 'text/plain' },
+      payload: JSON.stringify({ event: 'page_view', event_id: 'inst-1', external_id: 'x-inst', event_source_url: 'https://loja.example/oferta?email=ana@example.com' }) });
+    expect(r.statusCode).toBeLessThan(300);
+    await vi.waitFor(async () => expect((await client.get(url)).data).toMatchObject({ lastVisitAt: expect.any(String), lastVisitPage: 'loja.example/oferta', lastCheckoutAt: null }));
+    const other = await newAccount(env);
+    expect((await other.client.get(url)).status).toBe(404);
   });
 });
 

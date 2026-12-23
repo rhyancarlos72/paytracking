@@ -198,6 +198,21 @@ export function pixelRoutes(app: FastifyInstance, ctx: Ctx) {
     return { ok: true };
   });
 
+  /** O script está instalado? Última visita e última ida ao checkout recebidas do navegador (últimos 7 dias). */
+  app.get('/v1/pixels/:id/activity', async (req) => {
+    const a = requireRole(req, 'viewer');
+    const { id } = parse(z.object({ id: z.string().uuid() }), req.params);
+    await loadPixel(ctx, a.org.id, id);
+    const last = async (event: string) => (await ctx.db.query(
+      `SELECT received_at, page_url FROM tracking_events
+        WHERE org_id = $1 AND pixel_id = $2 AND source = 'browser' AND event_name = $3 AND received_at > now() - interval '7 days'
+        ORDER BY received_at DESC LIMIT 1`, [a.org.id, id, event])).rows[0];
+    const [view, checkout] = await Promise.all([last('PageView'), last('InitiateCheckout')]);
+    // só domínio e caminho: a query pode ter dados do visitante
+    const page = view?.page_url ? String(view.page_url).replace(/^https?:\/\//, '').split(/[?#]/)[0]!.slice(0, 200) : null;
+    return { lastVisitAt: view?.received_at ?? null, lastVisitPage: page, lastCheckoutAt: checkout?.received_at ?? null };
+  });
+
   /** Valida Pixel ID + token na Graph API sem enviar evento. */
   app.post('/v1/pixels/:id/verify', async (req) => {
     const a = requireRole(req, 'admin');

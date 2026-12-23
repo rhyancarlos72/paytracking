@@ -127,44 +127,39 @@ function GettingStarted() {
   if (hidden || !q.data) return null;
   const o = q.data;
   const steps = [
-    { done: o.pixel, title: 'Cadastre seu pixel', text: 'O ID do Pixel da Meta e o token da Conversions API.', to: '/pixels', cta: 'Cadastrar pixel' },
-    { done: o.script, title: 'Instale o script na página de vendas', text: 'Copie o código em Pixels e cole no topo do <head> da página. Fica pronto quando chegar a primeira visita.', to: '/pixels', cta: 'Ver o script' },
-    { done: o.gateway, title: 'Conecte sua plataforma', text: o.gateway ? 'Recebendo os avisos de venda.' : o.gateway_created ? 'URL criada. Falta chegar o primeiro aviso: faça uma venda de teste.' : 'Hotmart, Kiwify, Cakto, Kirvano ou checkout próprio: leva cerca de 2 minutos.', to: '/integracoes', cta: o.gateway_created ? 'Ver integração' : 'Conectar' },
+    { done: o.pixel, title: 'Cadastre seu pixel', text: 'Cole o ID do pixel e o token da Meta. Conferimos a conexão na hora.', to: '/pixels?novo=1', cta: 'Cadastrar pixel' },
+    { done: o.script, title: 'Instale o script na página de vendas', text: 'É um código só, com passo a passo. A tela avisa quando chegar a primeira visita.', to: o.pixel ? '/pixels?instalar=1' : '/pixels?novo=1', cta: 'Instalar script' },
+    { done: o.gateway, title: 'Conecte sua plataforma', text: o.gateway_created ? 'URL criada. Falta chegar o primeiro aviso: faça uma venda de teste.' : 'Kiwify, Hotmart, Cakto, GG Checkout e outras. Leva cerca de 2 minutos.', to: '/integracoes', cta: o.gateway_created ? 'Ver integração' : 'Conectar' },
     { done: o.meta, title: 'Conecte o Meta Ads', text: 'Para ver gasto, ROAS e lucro por campanha.', to: '/integracoes/meta', cta: 'Conectar Meta Ads' },
   ];
   const doneCount = steps.filter((x) => x.done).length;
   if (doneCount === steps.length) return null;
-  const next = steps.findIndex((x) => !x.done);
+  const nextI = steps.findIndex((x) => !x.done);
+  const next = steps[nextI]!;
   return (
     <section className="card relative overflow-hidden p-5 sm:p-6" aria-labelledby="gs-title">
-      <div className="pointer-events-none absolute inset-0 bg-gradient-to-br from-primary/[0.10] via-transparent to-transparent" aria-hidden />
+      <div className="pointer-events-none absolute inset-0 bg-gradient-to-br from-primary/[0.12] via-transparent to-transparent" aria-hidden />
       <div className="relative">
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div>
-            <h2 id="gs-title" className="text-lg font-semibold">Primeiros passos</h2>
-            <p className="text-[13px] text-muted">{doneCount} de {steps.length} concluídos — com tudo pronto, cada venda aparece aqui com a campanha que trouxe.</p>
-          </div>
+        <div className="flex items-center gap-4">
+          <h2 id="gs-title" className="text-sm font-semibold">Primeiros passos <span className="font-normal text-muted">· {doneCount} de {steps.length}</span></h2>
+          <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-surface-3" aria-hidden><div className="h-full rounded-full bg-primary transition-all" style={{ width: `${(doneCount / steps.length) * 100}%` }} /></div>
           <button type="button" className="text-xs font-medium text-muted hover:text-fg" onClick={() => { try { localStorage.setItem(KEY, '1'); } catch { /* */ } setHidden(true); }}>Ocultar</button>
         </div>
-        <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-surface-3" aria-hidden><div className="h-full rounded-full bg-primary transition-all" style={{ width: `${(doneCount / steps.length) * 100}%` }} /></div>
-        <ol className="mt-4 grid gap-3 md:grid-cols-2 xl:grid-cols-4">
-          {steps.map((st, i) => (
-            <li key={st.title} className={clsx('flex flex-col rounded-xl p-4 ring-1 ring-inset', st.done ? 'bg-ok/[0.06] ring-ok/20' : i === next ? 'bg-primary/[0.07] ring-primary/30' : 'bg-surface-2/40 ring-border')}>
-              <p className="flex items-center gap-2 text-sm font-semibold">
-                {st.done
-                  ? <CheckCircle2 className="h-4 w-4 shrink-0 text-ok" aria-label="concluído" />
-                  : <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-surface-3 text-[11px] font-bold" aria-hidden>{i + 1}</span>}
-                {st.title}
-              </p>
-              <p className="mt-1.5 text-xs leading-relaxed text-muted">{st.text}</p>
-              {!st.done && (
-                <Link to={st.to} className={clsx('mt-auto inline-flex items-center gap-1 pt-3 text-[13px] font-semibold', i === next ? 'text-primary' : 'text-muted hover:text-fg')}>
-                  {st.cta} <ArrowRight className="h-3.5 w-3.5" aria-hidden />
-                </Link>
-              )}
+        <div className="mt-4 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+          <div className="min-w-0">
+            <p className="text-lg font-semibold">{nextI + 1}. {next.title}</p>
+            <p className="mt-0.5 text-sm text-muted">{next.text}</p>
+          </div>
+          <Link to={next.to} className="shrink-0"><Button variant="primary" className="w-full sm:w-auto" tabIndex={-1} icon={<ArrowRight className="h-4 w-4" />}>{next.cta}</Button></Link>
+        </div>
+        <ul className="mt-4 flex flex-wrap gap-x-5 gap-y-2 border-t border-border pt-4 text-[13px]">
+          {steps.map((st, i) => i !== nextI && (
+            <li key={st.title}>
+              {st.done ? <span className="inline-flex items-center gap-1.5 text-muted"><CheckCircle2 className="h-4 w-4 shrink-0 text-ok" aria-label="Concluído:" />{st.title}</span>
+                : <Link to={st.to} className="font-medium text-muted hover:text-fg">{i + 1}. {st.title}</Link>}
             </li>
           ))}
-        </ol>
+        </ul>
       </div>
     </section>
   );
@@ -371,14 +366,14 @@ export default function DashboardPage() {
   return (
     <>
       <PageHeader title="Resumo" eyebrow={`${greeting()}${firstName ? `, ${firstName}` : ''}`}
-        description={`Vendas confirmadas, investimento e retorno — valores em ${cur}, fuso ${s.org.timezone}.`}
+        description="Quanto entrou, quanto saiu e o que sobrou."
         actions={<>
           <PeriodPicker period={period} />
-          <Select aria-label="Origem" value={provider} onChange={(e) => period.set({ origem: e.target.value })} className="w-[190px]">
+          <Select aria-label="Origem" value={provider} onChange={(e) => period.set({ origem: e.target.value })} className="w-[170px]">
             <option value="">Todas as origens</option>
             {Object.entries(PROVIDER_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
           </Select>
-          <Select aria-label="Pixel" value={pixelId} onChange={(e) => period.set({ pixel: e.target.value })} className="w-[180px]">
+          <Select aria-label="Pixel" value={pixelId} onChange={(e) => period.set({ pixel: e.target.value })} className="w-[160px]">
             <option value="">Todos os pixels</option>
             {(pixels.data?.pixels ?? []).map((p: any) => <option key={p.id} value={p.id}>{mask('pixel', p.name)}</option>)}
           </Select>
@@ -438,7 +433,7 @@ export default function DashboardPage() {
             {/* Indicadores com barra de progresso */}
             <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
               <Kpi label="Conversão do checkout" tone="info" icon={<ShoppingCart />} value={pct(c.funnel.initiateCheckouts ? c.sales / c.funnel.initiateCheckouts : null)}
-                help="Vendas confirmadas ÷ InitiateCheckout (cliques para o checkout) do pixel no período."
+                help="De cada 100 pessoas que foram ao checkout, quantas compraram."
                 meter={c.funnel.initiateCheckouts ? c.sales / c.funnel.initiateCheckouts : 0} sub={`${int(c.funnel.initiateCheckouts)} checkouts iniciados`} />
               <Kpi label="Taxa de aprovação" tone="violet" icon={<CheckCircle2 />} value={pct(c.approvalRate)} help="Aprovados (incluindo depois reembolsados) ÷ pagamentos criados no período."
                 meter={c.approvalRate ?? 0} sub={<Delta cur={c.approvalRate ?? 0} prev={p.approvalRate ?? 0} />} />
@@ -448,9 +443,20 @@ export default function DashboardPage() {
                 meter={c.sales + c.refunds.count ? c.refunds.count / (c.sales + c.refunds.count) : 0} sub={money(c.refunds.amountMinor, cur)} />
             </div>
 
-            {/* Vendas por hora + por origem */}
+            {/* O que está vendendo agora */}
+            <div className="grid gap-6 lg:grid-cols-[1.25fr_1fr]">
+              <TopCampaigns query={period.query} currency={cur} />
+              <RecentSales />
+            </div>
+
+            {/* Quando e por onde vendeu: receita por dia só existe com mais de um dia no período */}
+            {c.series.length > 1 && (
+              <Card title="Receita por dia" description={metaOn ? 'Receita confirmada × investimento na Meta' : 'Receita confirmada no período'} icon={<TrendingUp />}>
+                  <RevenueChart data={c.series} currency={cur} showSpend={metaOn} />
+                </Card>
+            )}
             <div className="grid gap-6 xl:grid-cols-[1.65fr_1fr]">
-              <Card title="Vendas por hora" description={`Vendas confirmadas por horário · fuso ${s.org.timezone}`} icon={<BarChart3 />}
+              <Card title="Vendas por hora" description={`Horário de ${s.org.timezone.split('/').pop()!.replace(/_/g, ' ')}`} icon={<BarChart3 />}
                 actions={<Badge tone="primary">{period.label}</Badge>}>
                 {c.hourly ? <HourlyBars data={c.hourly} currency={cur} highlightHour={peakHour(c.hourly)} /> : <Skeleton className="h-[240px]" />}
                 {c.hourly && c.sales > 0 && (
@@ -463,37 +469,16 @@ export default function DashboardPage() {
               </Card>
             </div>
 
-            {/* Receita diária + retorno */}
             <div className="grid gap-6 xl:grid-cols-[1.65fr_1fr]">
-              {c.series.length > 1 ? (
-                <Card title="Receita por dia" description={metaOn ? 'Receita confirmada × investimento na Meta' : 'Receita confirmada no período'} icon={<TrendingUp />}>
-                  <RevenueChart data={c.series} currency={cur} showSpend={metaOn} />
-                </Card>
-              ) : (
-                <Card title="Funil de conversão" description="Cliques e visualizações vêm da Meta; PageView e InitiateCheckout, do pixel" icon={<Zap />}>
-                  <Funnel f={c.funnel} />
-                </Card>
-              )}
-              <ReturnCard c={c} p={p} cur={cur} />
-            </div>
-
-            <div className="grid gap-6 lg:grid-cols-[1.25fr_1fr]">
-              <TopCampaigns query={period.query} currency={cur} />
-              <RecentSales />
-            </div>
-
-            <div className={clsx('grid gap-6', c.series.length > 1 && 'lg:grid-cols-2')}>
+              <Card title="Caminho até a compra" description="Do clique no anúncio até a venda aprovada" icon={<Zap />}>
+                <Funnel f={c.funnel} />
+              </Card>
               <Card title="Metas de faturamento" description="Hoje e mês corrente, independentemente do filtro" icon={<Target />}>
                 <div className="grid grid-cols-2 gap-4">
                   <Goal label="Meta diária" goal={d.goals.daily.goalMinor} achieved={d.goals.daily.achievedMinor} currency={cur} />
                   <Goal label="Meta mensal" goal={d.goals.monthly.goalMinor} achieved={d.goals.monthly.achievedMinor} currency={cur} />
                 </div>
               </Card>
-              {c.series.length > 1 && (
-                <Card title="Funil de conversão" description="Cliques e visualizações vêm da Meta; PageView e InitiateCheckout, do pixel" icon={<Zap />}>
-                  <Funnel f={c.funnel} />
-                </Card>
-              )}
             </div>
 
             <DeliveryCard d={d} c={c} cur={cur} metaOn={metaOn} />
@@ -501,46 +486,6 @@ export default function DashboardPage() {
         );
       })()}
     </>
-  );
-}
-
-function ReturnCard({ c, p, cur }: { c: Kpis; p: Kpis; cur: string }) {
-  if (!c.meta.connected) {
-    return (
-      <section className="card relative flex flex-col justify-between overflow-hidden p-6">
-        <div className="pointer-events-none absolute inset-0 bg-gradient-to-br from-primary/15 via-transparent to-accent/10" aria-hidden />
-        <div className="relative">
-          <span className="icon-tile-primary h-11 w-11 [&>svg]:h-5 [&>svg]:w-5" aria-hidden><BarChart3 /></span>
-          <h2 className="mt-4 text-lg font-semibold">Veja o retorno real dos anúncios</h2>
-          <p className="mt-1.5 text-sm text-muted">Conecte o Meta Ads para cruzar investimento com vendas confirmadas: ROAS, custo por compra e resultado, por dia e por campanha.</p>
-        </div>
-        <Link to="/integracoes/meta" className="relative mt-6"><Button variant="primary" className="w-full" icon={<ArrowRight className="h-4 w-4" />}>Conectar Meta Ads</Button></Link>
-      </section>
-    );
-  }
-  const roas = c.roas ?? 0;
-  const profit = c.profitMinor !== null ? Number(c.profitMinor) : null;
-  return (
-    <section className="card p-6" aria-labelledby="ret-title">
-      <h2 id="ret-title" className="flex items-center gap-1.5 text-sm font-medium text-muted">Retorno sobre investimento <Help text="ROAS = receita confirmada ÷ investimento. O anel completa em 3x." /></h2>
-      <div className="mt-4 flex items-center gap-6">
-        <ProgressRing value={roas / 3} size={120} stroke={10} label={`ROAS ${ratio(c.roas)}`} done={roas >= 1}>
-          <span className="num text-2xl font-semibold">{ratio(c.roas)}</span>
-          <span className="text-[11px] text-muted">ROAS</span>
-        </ProgressRing>
-        <dl className="min-w-0 flex-1 space-y-3 text-sm">
-          <div><dt className="text-muted">Investimento Meta</dt><dd className="num text-lg font-semibold">{money(c.meta.spendMinor!, cur)}</dd>
-            <Delta cur={Number(c.meta.spendMinor)} prev={Number(p.meta.spendMinor ?? 0)} invert /></div>
-          <div><dt className="text-muted">Custo por compra</dt><dd className="num font-semibold">{c.cpaMinor ? money(c.cpaMinor, cur) : '—'}</dd></div>
-        </dl>
-      </div>
-      {profit !== null && (
-        <div className={clsx('mt-5 flex items-center justify-between rounded-2xl px-4 py-3 text-sm ring-1 ring-inset', profit >= 0 ? 'bg-ok/10 ring-ok/20' : 'bg-err/10 ring-err/20')}>
-          <span className="text-muted">Lucro (líquido − investimento)</span>
-          <span className={clsx('num font-semibold', profit >= 0 ? 'text-ok' : 'text-err')}>{money(c.profitMinor!, cur)}</span>
-        </div>
-      )}
-    </section>
   );
 }
 
@@ -562,11 +507,11 @@ function Goal({ label, goal, achieved, currency }: { label: string; goal: string
 
 function Funnel({ f }: { f: Kpis['funnel'] }) {
   const stages = [
-    { label: 'Cliques no link', n: f.linkClicks },
-    { label: 'Visualizações (Meta)', n: f.landingPageViews },
-    { label: 'PageView (pixel)', n: f.pageViews },
-    { label: 'InitiateCheckout', n: f.initiateCheckouts },
-    { label: 'Vendas confirmadas', n: f.sales },
+    { label: 'Cliques no anúncio', n: f.linkClicks },
+    { label: 'Página abriu (Meta)', n: f.landingPageViews },
+    { label: 'Visitas na página', n: f.pageViews },
+    { label: 'Foram ao checkout', n: f.initiateCheckouts },
+    { label: 'Compraram', n: f.sales },
   ].filter((s) => s.n !== null) as Array<{ label: string; n: number }>;
   const max = Math.max(1, ...stages.map((s) => s.n));
   return (
@@ -650,7 +595,7 @@ function TopCampaigns({ query, currency }: { query: Record<string, string | unde
   const max = Math.max(1, ...top.map((x) => x.revenue));
   const medal = ['bg-gradient-to-br from-amber-300 to-amber-500 text-amber-950', 'bg-gradient-to-br from-slate-200 to-slate-400 text-slate-800', 'bg-gradient-to-br from-orange-300 to-orange-500 text-orange-950'];
   return (
-    <Card title="Campanhas que mais venderam" description="Receita confirmada por utm_campaign no período" icon={<Trophy />}
+    <Card title="Campanhas que mais venderam" description="Receita aprovada no período" icon={<Trophy />}
       actions={<Link to="/campanhas" className="text-xs font-semibold text-primary hover:underline">Campanhas →</Link>}>
       {!q.data ? <div className="space-y-4">{Array.from({ length: 4 }, (_, i) => <Skeleton key={i} className="h-10" />)}</div>
         : top.length === 0 ? (
@@ -697,7 +642,7 @@ function DeliveryCard({ d, c, cur, metaOn }: { d: Dashboard; c: Kpis; cur: strin
     { label: 'Falhas', n: dead, cls: 'bg-err' },
   ];
   return (
-    <Card title="Eventos e entrega à Meta" description="Rastreamento do navegador e envio pela Conversions API" icon={<Zap />}
+    <Card title="Envio para a Meta" description="Visitas, checkouts e compras que a Meta recebeu" icon={<Zap />}
       actions={<Link to="/diagnostico" className="text-xs font-semibold text-primary hover:underline">Diagnóstico →</Link>}>
       <div className="grid gap-6 lg:grid-cols-[1fr_1.3fr]">
         <dl className="grid grid-cols-2 gap-4 text-sm">
