@@ -3,6 +3,13 @@
 @tailwind components;
 @tailwind utilities;
 
+/* Fontes do aparelho com as medidas da Outfit, usadas só enquanto ela baixa: o texto já ocupa o espaço
+   certo e a página não pula na troca (Arial em Windows/Mac/iPhone, Roboto no Android). */
+@font-face { font-family: 'Outfit Arial'; font-weight: 100 500; src: local('Arial'), local('ArialMT'), local('Liberation Sans'); size-adjust: 99.3%; ascent-override: 100.7%; descent-override: 26.2%; line-gap-override: 0%; }
+@font-face { font-family: 'Outfit Arial'; font-weight: 600 900; src: local('Arial Bold'), local('Arial-BoldMT'), local('Liberation Sans Bold'); size-adjust: 96.8%; ascent-override: 103.3%; descent-override: 26.9%; line-gap-override: 0%; }
+@font-face { font-family: 'Outfit Roboto'; font-weight: 100 500; src: local('Roboto'), local('Roboto-Regular'); size-adjust: 100.6%; ascent-override: 99.4%; descent-override: 25.8%; line-gap-override: 0%; }
+@font-face { font-family: 'Outfit Roboto'; font-weight: 600 900; src: local('Roboto Bold'), local('Roboto-Bold'); size-adjust: 102.8%; ascent-override: 97.3%; descent-override: 25.3%; line-gap-override: 0%; }
+
 /* Tokens do design system (RGB para permitir opacidade no Tailwind).
    Todo token de texto tem contraste ≥ 4,5:1 sobre bg e surface nos dois temas (docs/DESIGN-SYSTEM.md). */
 :root {
