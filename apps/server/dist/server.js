@@ -95499,6 +95499,20 @@ function pixelRoutes(app, ctx) {
     await audit(ctx, a.org.id, a.user.id, "pixel.deleted", id);
     return { ok: true };
   });
+  app.get("/v1/pixels/:id/activity", async (req) => {
+    const a = requireRole(req, "viewer");
+    const { id } = parse5(external_exports.object({ id: external_exports.string().uuid() }), req.params);
+    await loadPixel(ctx, a.org.id, id);
+    const last = async (event) => (await ctx.db.query(
+      `SELECT received_at, page_url FROM tracking_events
+        WHERE org_id = $1 AND pixel_id = $2 AND source = 'browser' AND event_name = $3 AND received_at > now() - interval '7 days'
+        ORDER BY received_at DESC LIMIT 1`,
+      [a.org.id, id, event]
+    )).rows[0];
+    const [view, checkout2] = await Promise.all([last("PageView"), last("InitiateCheckout")]);
+    const page2 = view?.page_url ? String(view.page_url).replace(/^https?:\/\//, "").split(/[?#]/)[0].slice(0, 200) : null;
+    return { lastVisitAt: view?.received_at ?? null, lastVisitPage: page2, lastCheckoutAt: checkout2?.received_at ?? null };
+  });
   app.post("/v1/pixels/:id/verify", async (req) => {
     const a = requireRole(req, "admin");
     const { id } = parse5(external_exports.object({ id: external_exports.string().uuid() }), req.params);
