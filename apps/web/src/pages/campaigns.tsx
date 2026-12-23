@@ -218,23 +218,23 @@ export default function CampaignsPage() {
       <div className="inline-flex shrink-0 gap-1">
         <button type="button" aria-label={`${active ? 'Pausar' : 'Ativar'} ${label}`} title={active ? 'Pausar' : 'Ativar'} disabled={!can}
           onClick={() => act.mutate({ id: r.id, path: 'status', body: { status: active ? 'PAUSED' : 'ACTIVE' } })}
-          className={clsx('flex h-8 w-8 items-center justify-center rounded-lg ring-1 ring-inset transition disabled:cursor-not-allowed disabled:opacity-50 [&>svg]:h-4 [&>svg]:w-4',
+          className={clsx('flex h-8 w-8 md:h-6 md:w-6 md:rounded-md items-center justify-center rounded-lg ring-1 ring-inset transition disabled:cursor-not-allowed disabled:opacity-50 [&>svg]:h-4 [&>svg]:w-4 md:[&>svg]:h-3.5 md:[&>svg]:w-3.5',
             active ? 'bg-ok/10 text-ok ring-ok/25 hover:bg-ok/20' : 'bg-surface-2 text-muted ring-border hover:text-fg')}>
           {active ? <Pause /> : <Play />}
         </button>
         <button type="button" aria-label={`Duplicar ${label}`} title="Duplicar (a cópia já nasce ativa)" disabled={!can}
           onClick={() => { void askDuplicate([r.id], () => act.mutate({ id: r.id, path: 'duplicate', body: { type: level } })); }}
-          className="flex h-8 w-8 items-center justify-center rounded-lg bg-primary/10 text-primary ring-1 ring-inset ring-primary/25 transition hover:bg-primary/20 disabled:cursor-not-allowed disabled:opacity-50 [&>svg]:h-4 [&>svg]:w-4">
+          className="flex h-8 w-8 md:h-6 md:w-6 md:rounded-md items-center justify-center rounded-lg bg-primary/10 text-primary ring-1 ring-inset ring-primary/25 transition hover:bg-primary/20 disabled:cursor-not-allowed disabled:opacity-50 [&>svg]:h-4 [&>svg]:w-4 md:[&>svg]:h-3.5 md:[&>svg]:w-3.5">
           <Copy />
         </button>
         <button type="button" aria-label={`Duplicar ${label} com outro pixel`} title="Duplicar com outro pixel (mesmo post)" disabled={!can}
           onClick={() => { void duplicateWithPixel([r.id]); }}
-          className="flex h-8 w-8 items-center justify-center rounded-lg bg-surface-2 text-muted ring-1 ring-inset ring-border transition hover:text-fg disabled:cursor-not-allowed disabled:opacity-50 [&>svg]:h-4 [&>svg]:w-4">
+          className="flex h-8 w-8 md:h-6 md:w-6 md:rounded-md items-center justify-center rounded-lg bg-surface-2 text-muted ring-1 ring-inset ring-border transition hover:text-fg disabled:cursor-not-allowed disabled:opacity-50 [&>svg]:h-4 [&>svg]:w-4 md:[&>svg]:h-3.5 md:[&>svg]:w-3.5">
           <Repeat />
         </button>
         <button type="button" aria-label={`Copiar ${label} para outra conta de anúncio`} title="Copiar para outra conta de anúncio" disabled={!can}
           onClick={() => setCopyIds([r.id])}
-          className="flex h-8 w-8 items-center justify-center rounded-lg bg-surface-2 text-muted ring-1 ring-inset ring-border transition hover:text-fg disabled:cursor-not-allowed disabled:opacity-50 [&>svg]:h-4 [&>svg]:w-4">
+          className="flex h-8 w-8 md:h-6 md:w-6 md:rounded-md items-center justify-center rounded-lg bg-surface-2 text-muted ring-1 ring-inset ring-border transition hover:text-fg disabled:cursor-not-allowed disabled:opacity-50 [&>svg]:h-4 [&>svg]:w-4 md:[&>svg]:h-3.5 md:[&>svg]:w-3.5">
           <Send />
         </button>
       </div>
@@ -439,10 +439,9 @@ export default function CampaignsPage() {
                               <p className="flex items-center gap-2 font-semibold">
                                 <input type="checkbox" aria-label={`Selecionar ${hideNames ? alias(kind, r.name) : r.name}`} className="h-5 w-5 shrink-0 accent-[rgb(var(--primary))]" checked={selected.has(r.id)} disabled={!!bulk}
                                   onChange={(e) => toggle(r.id, e.target.checked)} />
-                                {actions(r, active)}
                                 {canDrill ? <button className="min-w-0 truncate text-left hover:text-primary" onClick={() => drill(r.id)}><Name kind={kind} value={r.name} /></button> : <Name kind={kind} value={r.name} className="min-w-0 truncate" />}
                               </p>
-                              <p className="ml-[104px] truncate text-xs text-muted">
+                              <p className="ml-7 truncate text-xs text-muted">
                                 <span className={active ? 'text-ok' : ''}>{active ? (fem ? 'Ativa' : 'Ativo') : (fem ? 'Pausada' : 'Pausado')}</span>{heldBy(r, active)} {parentLine(r)}
                               </p>
                             </div>
@@ -453,9 +452,9 @@ export default function CampaignsPage() {
                               <div key={l} className="min-w-0 rounded-xl bg-surface-2/60 px-1.5 py-2"><dt className="text-[11px] text-muted">{l}</dt><dd className="num mt-0.5 truncate text-[13px] font-semibold">{v}</dd></div>
                             ))}
                           </dl>
-                          <div className="mt-2 flex items-center justify-between gap-2 text-xs text-muted">
+                          <div className="mt-3 flex items-center justify-between gap-2 text-xs text-muted">{actions(r, active)}<span className="flex items-center gap-1">{budget(r)}</span></div>
+                          <div className="mt-2 text-xs text-muted">
                             <span>CTR {pct(r.ctr / 100, 2)} · CPC {cpc !== null ? money(Math.round(cpc), cur) : '—'} · {int(r.uniqueLinkClicks ?? 0)} cliques únicos</span>
-                            <span className="flex items-center gap-1">{budget(r)}</span>
                           </div>
                         </li>
                       ))}
@@ -484,17 +483,17 @@ export default function CampaignsPage() {
                               <td className="max-w-[230px] xl:max-w-[260px] 2xl:max-w-[440px]">
                                 <div className="flex items-center gap-2.5">
                                   <span className={clsx('h-8 w-1 shrink-0 rounded-full', roasTier(roas).bar)} aria-hidden />
-                                  {actions(r, active)}
                                   <div className="min-w-0">
                                     <div className="flex items-center gap-2">
                                       {canDrill
                                         ? <button className="min-w-0 truncate text-left font-semibold transition hover:text-primary" title={hideNames ? alias(kind, r.name) : r.name} onClick={() => drill(r.id)}><Name kind={kind} value={r.name} /></button>
                                         : <span className="min-w-0 truncate font-semibold" title={hideNames ? alias(kind, r.name) : r.name}><Name kind={kind} value={r.name} /></span>}
                                     </div>
-                                    <p className="mt-0.5 flex items-center gap-1.5 truncate text-xs text-muted">
-                                      <span className={clsx('inline-flex items-center gap-1', active ? 'text-ok' : '')}><span className={clsx('h-1.5 w-1.5 rounded-full', active ? 'bg-ok' : 'bg-subtle')} />{active ? (fem ? 'Ativa' : 'Ativo') : (fem ? 'Pausada' : 'Pausado')}</span>{heldBy(r, active)}
-                                      {parentLine(r)}
-                                    </p>
+                                    <div className="mt-1.5 flex items-center gap-2 text-xs text-muted">
+                                      {actions(r, active)}
+                                      <p className="flex min-w-0 items-center gap-1.5 truncate"><span className={clsx('inline-flex items-center gap-1', active ? 'text-ok' : '')}><span className={clsx('h-1.5 w-1.5 rounded-full', active ? 'bg-ok' : 'bg-subtle')} />{active ? (fem ? 'Ativa' : 'Ativo') : (fem ? 'Pausada' : 'Pausado')}</span>{heldBy(r, active)}
+                                      {parentLine(r)}</p>
+                                    </div>
                                   </div>
                                 </div>
                               </td>

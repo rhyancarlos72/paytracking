@@ -129,7 +129,7 @@ function GettingStarted() {
   const steps = [
     { done: o.pixel, title: 'Cadastre seu pixel', text: 'O ID do Pixel da Meta e o token da Conversions API.', to: '/pixels', cta: 'Cadastrar pixel' },
     { done: o.script, title: 'Instale o script na página de vendas', text: 'Copie o código em Pixels e cole no topo do <head> da página. Fica pronto quando chegar a primeira visita.', to: '/pixels', cta: 'Ver o script' },
-    { done: o.gateway, title: 'Conecte seu gateway', text: o.gateway_created ? 'Webhook criado — falta chegar o primeiro aviso do gateway (faça uma venda de teste ou use o "testar" do gateway).' : 'Hotmart, Kiwify, Cakto, Kirvano ou checkout próprio: cole a URL do webhook no gateway.', to: '/integracoes', cta: o.gateway_created ? 'Ver integração' : 'Conectar gateway' },
+    { done: o.gateway, title: 'Conecte sua plataforma', text: o.gateway ? 'Recebendo os avisos de venda.' : o.gateway_created ? 'URL criada. Falta chegar o primeiro aviso: faça uma venda de teste.' : 'Hotmart, Kiwify, Cakto, Kirvano ou checkout próprio: leva cerca de 2 minutos.', to: '/integracoes', cta: o.gateway_created ? 'Ver integração' : 'Conectar' },
     { done: o.meta, title: 'Conecte o Meta Ads', text: 'Para ver gasto, ROAS e lucro por campanha.', to: '/integracoes/meta', cta: 'Conectar Meta Ads' },
   ];
   const doneCount = steps.filter((x) => x.done).length;

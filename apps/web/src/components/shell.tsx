@@ -82,7 +82,7 @@ function useOpenAlerts() {
   return (q.data?.alerts ?? []).filter((a) => !a.resolved_at).length;
 }
 
-function Sidebar({ onNavigate, onSearch }: { onNavigate?: () => void; onSearch: () => void }) {
+function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
   const s = useSession();
   const logout = useLogout();
   const qc = useQueryClient();
@@ -114,12 +114,6 @@ function Sidebar({ onNavigate, onSearch }: { onNavigate?: () => void; onSearch: 
             ))}
           </div>
         )}
-      </div>
-
-      <div className="px-3 pt-3">
-        <button onClick={onSearch} className="flex h-9 w-full items-center gap-2 rounded-xl border border-border bg-surface-2/60 px-3 text-[13px] text-muted transition hover:border-border-strong hover:text-fg">
-          <Search className="h-4 w-4" aria-hidden /><span className="flex-1 text-left">Buscar…</span><span className="kbd">{SHORTCUT}</span>
-        </button>
       </div>
 
       <nav className="space-y-5 px-3 py-5" aria-label="Navegação principal">
@@ -261,19 +255,18 @@ export function AppShell() {
     <div className="min-h-screen lg:pl-[264px]">
       <div className="aurora" aria-hidden />
       <a href="#conteudo" className="btn-primary sr-only z-50 rounded-xl px-4 py-2 focus:not-sr-only focus:fixed focus:left-4 focus:top-4">Pular para o conteúdo</a>
-      <aside className="fixed inset-y-0 left-0 z-30 hidden w-[264px] border-r border-border bg-surface lg:block"><Sidebar onSearch={() => setPalette(true)} /></aside>
+      <aside className="fixed inset-y-0 left-0 z-30 hidden w-[264px] border-r border-border bg-surface lg:block"><Sidebar /></aside>
       {open && (
         <div className="fixed inset-0 z-40 lg:hidden">
           <div className="absolute inset-0 bg-black/50 backdrop-blur-sm animate-fade-in" onClick={() => setOpen(false)} />
           <aside className="absolute inset-y-0 left-0 w-[284px] border-r border-border bg-surface shadow-pop animate-slide-in-left">
             <button onClick={() => setOpen(false)} className="absolute right-3 top-5 rounded-lg p-1.5 text-muted hover:bg-surface-2" aria-label="Fechar menu"><X className="h-5 w-5" /></button>
-            <Sidebar onNavigate={() => setOpen(false)} onSearch={() => { setOpen(false); setPalette(true); }} />
+            <Sidebar onNavigate={() => setOpen(false)} />
           </aside>
         </div>
       )}
       <header className="sticky top-0 z-20 flex h-16 items-center justify-between gap-3 border-b border-border/70 bg-bg/70 px-4 backdrop-blur-xl lg:px-8">
         <div className="flex items-center gap-2">
-          <button onClick={() => setOpen(true)} className="rounded-lg p-1.5 text-muted hover:bg-surface-2 lg:hidden" aria-label="Abrir menu"><Menu className="h-5 w-5" /></button>
           {/* celular estreito (< 400 px): só o símbolo, senão o logo + os botões passam da largura da tela */}
           <span className="lg:hidden"><span className="min-[400px]:hidden"><Logo compact /></span><span className="hidden min-[400px]:inline"><Logo /></span></span>
           <button onClick={() => setPalette(true)} className="hidden h-9 w-72 items-center gap-2 rounded-xl border border-border bg-surface/70 px-3 text-[13px] text-muted shadow-sm transition hover:border-border-strong hover:text-fg lg:flex">
@@ -290,7 +283,7 @@ export function AppShell() {
           </button>
         </div>
       </header>
-      <main id="conteudo" tabIndex={-1} className="mx-auto w-full max-w-[1440px] px-4 py-6 outline-none lg:px-8 lg:py-8">
+      <main id="conteudo" tabIndex={-1} className="mx-auto w-full max-w-[1440px] px-4 pb-28 pt-5 outline-none lg:px-8 lg:py-8">
         {locked && allowed && !loc.pathname.startsWith('/financeiro') && (
           <div className="mb-6">
             <Callout tone="warn" title="Assinatura vencida" action={<Link to="/financeiro" className="btn-primary inline-flex h-9 items-center rounded-xl px-4 text-sm font-semibold">Pagar agora</Link>}>
@@ -302,8 +295,29 @@ export function AppShell() {
         {locked && !allowed ? <Paywall /> : <div key={loc.pathname} className="animate-slide-up"><Outlet /></div>}
       </main>
       <CommandPalette open={palette} onClose={() => setPalette(false)} commands={commands} />
-      <SupportButton context={`Sou ${s.user.name ?? 'cliente'}, da loja "${s.org.name}".`} />
+      <SupportButton className="max-lg:!bottom-[calc(5rem+env(safe-area-inset-bottom))]" context={`Sou ${s.user.name ?? 'cliente'}, da loja "${s.org.name}".`} />
+      <BottomNav onMenu={() => setOpen(true)} />
     </div>
+  );
+}
+
+/** Celular e tablet: as telas do dia a dia a um toque, como num app; o resto fica em "Menu". */
+const TABS = ['/', '/campanhas', '/vendas', '/integracoes'];
+function BottomNav({ onMenu }: { onMenu: () => void }) {
+  const alerts = useOpenAlerts();
+  const items = NAV.flatMap((g) => g.items).filter((i) => TABS.includes(i.to));
+  const cls = 'flex min-w-0 flex-1 flex-col items-center gap-1 rounded-xl py-2 text-[11px] font-medium transition [&>svg]:h-5 [&>svg]:w-5';
+  return (
+    <nav aria-label="Atalhos" className="fixed inset-x-0 bottom-0 z-30 flex gap-1 border-t border-border bg-surface/95 px-2 pb-[max(0.375rem,env(safe-area-inset-bottom))] pt-1.5 backdrop-blur-xl lg:hidden">
+      {items.map((i) => (
+        <NavLink key={i.to} to={i.to} end={i.to !== '/vendas'} className={({ isActive }) => clsx(cls, isActive ? 'bg-primary/10 font-semibold text-primary' : 'text-muted')}>
+          {i.icon}<span className="max-w-full truncate">{i.label}</span>
+        </NavLink>
+      ))}
+      <button type="button" onClick={onMenu} aria-label="Abrir menu" className={clsx(cls, 'text-muted')}>
+        <span className="relative"><Menu className="h-5 w-5" />{alerts > 0 && <span className="absolute -right-1 -top-0.5 h-2 w-2 rounded-full bg-err" aria-hidden />}</span><span>Menu</span>
+      </button>
+    </nav>
   );
 }
 
@@ -321,13 +335,14 @@ function VerifyBanner() {
 export function PageHeader({ title, description, actions, eyebrow }: { title: string; description?: ReactNode; actions?: ReactNode; eyebrow?: ReactNode }) {
   useEffect(() => { document.title = `${title} · PayTracking`; }, [title]);
   return (
-    <div className="mb-8 flex flex-wrap items-end justify-between gap-4">
+    <div className="mb-5 flex flex-wrap items-end justify-between gap-x-4 gap-y-3 lg:mb-8 lg:gap-4">
       <div className="min-w-0">
         {eyebrow && <p className="mb-1 text-[13px] font-semibold text-primary">{eyebrow}</p>}
-        <h1 className="text-[28px] font-bold leading-tight lg:text-[34px]">{title}</h1>
-        {description && <p className="mt-1 max-w-2xl text-[15px] text-muted">{description}</p>}
+        <h1 className="text-[26px] font-bold leading-tight lg:text-[32px]">{title}</h1>
+        {description && <p className="mt-1 max-w-2xl text-sm text-muted lg:text-[15px]">{description}</p>}
       </div>
-      {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
+      {/* celular: ações numa linha só, que rola para o lado, para os números aparecerem logo */}
+      {actions && <div className="no-scrollbar flex items-center gap-2 max-sm:-mx-4 max-sm:w-[calc(100%+2rem)] max-sm:overflow-x-auto max-sm:px-4 max-sm:py-1 sm:flex-wrap [&>*]:shrink-0">{actions}</div>}
     </div>
   );
 }

@@ -69,7 +69,8 @@ export function integrationRoutes(app: FastifyInstance, ctx: Ctx) {
     const a = requireRole(req, 'admin');
     const b = parse(updateSchema.extend({ provider: z.enum(PROVIDERS as [Provider, ...Provider[]]) }), req.body);
     const ad = ADAPTERS[b.provider];
-    if (ad.requiresSecret && !b.secret) throw badRequest(`${ad.label} exige o segredo/token do webhook (${ad.authMethod}).`);
+    // Sem segredo ainda pode ser criada: na Kiwify, por exemplo, o token só existe depois de cadastrar a URL lá.
+    // Até ele ser salvo, o adapter recusa todo aviso (secret_not_configured), então nada é registrado sem conferência.
     await assertPixel(a.org.id, b.defaultPixelId);
     const token = integrationToken();
     const r = await ctx.db.query(

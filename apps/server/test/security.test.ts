@@ -6,6 +6,26 @@ let env: TestEnv;
 beforeAll(async () => { env = await setup(); });
 afterAll(async () => { await env.close(); });
 
+describe('integração criada antes de ter o segredo do gateway', () => {
+  it('entrega a URL, recusa avisos até o segredo ser salvo e depois não deixa removê-lo', async () => {
+    const { client } = await newAccount(env);
+    const r = await client.post('/v1/integrations', { provider: 'kirvano' });
+    expect(r.status).toBe(201);
+    expect(r.data.integration).toMatchObject({ requiresSecret: true, secretConfigured: false });
+    const url = new URL(r.data.webhookUrl).pathname;
+    const send = () => env.app.inject({ method: 'POST', url, headers: { 'content-type': 'application/json', 'security-token': 'token-do-gateway' },
+      payload: JSON.stringify({ event: 'SALE_APPROVED', sale_id: 'KV-1', status: 'APPROVED', total_price: 'R$ 97,00' }) });
+    const before = await send();
+    expect(before.statusCode).toBe(401);
+    expect(before.json().reason).toBe('secret_not_configured');
+    expect((await client.get('/v1/payments?preset=last_90d')).data.payments ?? []).toHaveLength(0);
+    const id = r.data.integration.id;
+    expect((await client.patch(`/v1/integrations/${id}`, { secret: 'token-do-gateway' })).data.integration.secretConfigured).toBe(true);
+    expect((await send()).statusCode).toBe(200);
+    expect((await client.patch(`/v1/integrations/${id}`, { secret: null })).status).toBe(400);
+  });
+});
+
 describe('autenticação', () => {
   it('login, sessão, logout e senha errada', async () => {
     const { email } = await newAccount(env);

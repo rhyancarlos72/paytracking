@@ -1,11 +1,11 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import clsx from 'clsx';
-import { CheckCircle2, Code2, Download, EyeOff, FileCode2, KeyRound, Plug, Plus, Send, ShieldCheck, Webhook } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { CheckCircle2, ChevronDown, Code2, Download, EyeOff, FileCode2, KeyRound, Plug, Plus, Send, ShieldCheck } from 'lucide-react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { PageHeader } from '../components/shell';
 import { useToast } from '../components/toast';
-import { Badge, Button, Callout, Card, CodeBlock, ConfirmButton, EmptyState, ErrorState, Field, Input, Modal, Select, Skeleton, Switch } from '../components/ui';
+import { Badge, Button, Callout, Card, CodeBlock, ConfirmButton, EmptyState, ErrorState, Field, Input, Modal, Select, Skeleton, Spinner, Switch } from '../components/ui';
 import { del, get, patch, post } from '../lib/api';
 import { buildPaytrackingPhp, checkoutEndpoint, downloadText } from '../lib/dispatch-php';
 import { int, relative } from '../lib/format';
@@ -18,17 +18,28 @@ interface Integration {
   name: string; tokenHint: string; secretConfigured: boolean; defaultPixelId: string | null; amountUnit: 'major' | 'minor'; active: boolean;
   lastReceivedAt: string | null; stats: Record<string, number> | null; sendToMeta: boolean;
 }
-interface Revealed { url: string; token: string; provider: string; secret?: string; sendToMeta?: boolean }
+interface Revealed { id: string; rotated?: boolean; url: string; token: string; provider: string; secret?: string; sendToMeta?: boolean }
 
-const HELP: Record<string, string> = {
-  checkout: 'Use o paytracking.php gerado aqui: arquivo independente (convive com o paytrack_dispatch.php antigo), que envia o PIX gerado e o pagamento aprovado com token e assinatura HMAC-SHA256.',
-  kiwify: 'Kiwify → Apps → Webhooks → Adicionar. Cole a URL e copie o "Token" do webhook para o campo segredo. Para a Meta não contar a compra duas vezes: não cadastre este mesmo pixel no campo de Pixel do Facebook do gateway (o PayTracking já envia o Purchase pela API, com os dados do clique no anúncio).',
-  cakto: 'Cakto → Integrações → Webhooks. Cole a URL e use o mesmo "secret" aqui. Para a Meta não contar a compra duas vezes: não cadastre este mesmo pixel no campo de Pixel do Facebook do gateway (o PayTracking já envia o Purchase pela API, com os dados do clique no anúncio).',
-  kirvano: 'Kirvano → Integrações → Webhooks. Cole a URL e use o mesmo token (enviado em security-token). Para a Meta não contar a compra duas vezes: não cadastre este mesmo pixel no campo de Pixel do Facebook do gateway (o PayTracking já envia o Purchase pela API, com os dados do clique no anúncio).',
-  hotmart: 'Hotmart → Ferramentas → Webhook (versão 2.0). Selecione compra aprovada, completa, reembolso, chargeback e cancelamento. Cole o Hottok no segredo. Para a Meta não contar a compra duas vezes: não cadastre este mesmo pixel no campo de Pixel do Facebook do gateway (o PayTracking já envia o Purchase pela API, com os dados do clique no anúncio).',
-  lowify: 'Lowify → Integrações → Webhooks. A URL já autentica. Confira a unidade do valor (reais ou centavos) com um pagamento de teste.',
-  wiapay: 'Wiapay → Configurações → Webhooks. A URL já autentica. Confira a unidade do valor com um pagamento de teste.',
-  ggcheckout: 'GG Checkout → Configurações → Webhook → Criar Webhook → Adicionar integração. Origem: Checkout · Produtos: Todos os produtos · Eventos: marque todos de Pix, Cartão e Assinatura renovada. Cole a URL e use no campo Secret o mesmo segredo daqui (clique em Gerar). Para a Meta não contar a compra duas vezes: não cadastre este mesmo pixel no Pixel do Facebook do checkout (o PayTracking já envia o Purchase pela API).',
+/** Onde colar a URL em cada plataforma e, quando existe, onde está o segredo. */
+const GUIDE: Record<string, { where: string; steps: string[]; secret?: string }> = {
+  kiwify: { where: 'Kiwify → Apps → Webhooks → Adicionar', steps: ['Na Kiwify, abra Apps → Webhooks → Adicionar.', 'Cole a URL acima e salve o webhook.'], secret: 'Copie o “Token” que a Kiwify mostra no webhook e cole aqui.' },
+  hotmart: { where: 'Hotmart → Ferramentas → Webhook', steps: ['Na Hotmart, abra Ferramentas → Webhook (versão 2.0).', 'Cole a URL acima e marque: compra aprovada, completa, reembolso, chargeback e cancelamento.'], secret: 'Copie o Hottok da Hotmart e cole aqui.' },
+  cakto: { where: 'Cakto → Integrações → Webhooks', steps: ['Na Cakto, abra Integrações → Webhooks.', 'Cole a URL acima e salve.'], secret: 'Use aqui o mesmo “secret” do webhook na Cakto.' },
+  kirvano: { where: 'Kirvano → Integrações → Webhooks', steps: ['Na Kirvano, abra Integrações → Webhooks.', 'Cole a URL acima e salve.'], secret: 'Use aqui o mesmo token do webhook na Kirvano.' },
+  lowify: { where: 'Lowify → Integrações → Webhooks', steps: ['Na Lowify, abra Integrações → Webhooks.', 'Cole a URL acima e salve. Ela já autentica, não precisa de segredo.', 'Confira o valor (reais ou centavos) com um pagamento de teste.'] },
+  wiapay: { where: 'Wiapay → Configurações → Webhooks', steps: ['Na Wiapay, abra Configurações → Webhooks.', 'Cole a URL acima e salve. Ela já autentica, não precisa de segredo.', 'Confira o valor (reais ou centavos) com um pagamento de teste.'] },
+  ggcheckout: { where: 'GG Checkout → Configurações → Webhook', steps: ['Na GG Checkout, abra Configurações → Webhook → Criar Webhook → Adicionar integração.', 'Origem: Checkout · Produtos: Todos os produtos · Eventos: marque todos de Pix, Cartão e Assinatura renovada.', 'Cole a URL e o Secret acima e salve.'] },
+  checkout: { where: 'No servidor do seu checkout', steps: ['Baixe o paytracking.php, suba na pasta dos webhooks e chame quando o PIX for gerado e quando for pago.'] },
+};
+const NO_DOUBLE = 'Para a Meta não contar a compra duas vezes, não cadastre este mesmo pixel no campo de Pixel do Facebook da plataforma: o PayTracking já envia o Purchase pela API, com os dados do clique no anúncio.';
+const randomSecret = () => `whsec_${Array.from(crypto.getRandomValues(new Uint8Array(24)), (b) => b.toString(16).padStart(2, '0')).join('')}`;
+/** Ordem da vitrine: as mais usadas primeiro. */
+const ORDER = ['kiwify', 'hotmart', 'cakto', 'kirvano', 'ggcheckout', 'lowify', 'wiapay', 'checkout'];
+interface Provider { provider: string; label: string; authMethod: string; requiresSecret: boolean; configurableAmountUnit: boolean }
+const useProviders = () => {
+  const q = useQuery<{ providers: Provider[] }>({ queryKey: ['providers'], queryFn: () => get('/v1/integrations/providers'), staleTime: 3_600_000 });
+  const pos = (p: string) => (ORDER.indexOf(p) + 1 || 99);
+  return [...(q.data?.providers ?? [])].sort((a, b) => pos(a.provider) - pos(b.provider));
 };
 
 // marcas: letras brancas sobre tons escuros (contraste ≥ 4,5:1)
@@ -74,38 +85,31 @@ export default function IntegrationsPage() {
   const qc = useQueryClient();
   const toast = useToast();
   const [sp, setSp] = useSearchParams();
-  const q = useQuery<{ integrations: Integration[] }>({ queryKey: ['integrations'], queryFn: () => get('/v1/integrations') });
+  const [revealed, setRevealed] = useState<Revealed | null>(null); // com o passo a passo aberto, confere a chegada do primeiro aviso
+  const q = useQuery<{ integrations: Integration[] }>({ queryKey: ['integrations'], queryFn: () => get('/v1/integrations'), refetchInterval: revealed ? 4000 : false });
   const pixels = useQuery({ queryKey: ['pixels'], queryFn: () => get('/v1/pixels') });
   const [creating, setCreating] = useState<string | null>(null);
-  const [revealed, setRevealed] = useState<Revealed | null>(null);
   const [secretFor, setSecretFor] = useState<Integration | null>(null);
   const refresh = () => qc.invalidateQueries({ queryKey: ['integrations'] });
   const update = useMutation({ mutationFn: ({ id, body }: { id: string; body: object }) => patch(`/v1/integrations/${id}`, body), onSuccess: () => { toast.ok('Integração atualizada'); void refresh(); }, onError: (e) => toast.err(e) });
   const admin = s.can('admin');
   const pixelName = (id: string | null) => (pixels.data?.pixels ?? []).find((p: any) => p.id === id)?.name;
-  const hasCheckout = (q.data?.integrations ?? []).some((i) => i.provider === 'checkout');
 
   // ?nova=1 (paleta de comandos) ou ?nova=checkout abre o assistente
   useEffect(() => {
     const v = sp.get('nova');
-    if (v && admin) { setCreating(v === '1' ? 'hotmart' : v); const n = new URLSearchParams(sp); n.delete('nova'); setSp(n, { replace: true }); }
+    if (v && admin) { if (v === '1') document.getElementById('plataformas')?.scrollIntoView({ behavior: 'smooth' }); else setCreating(v); const n = new URLSearchParams(sp); n.delete('nova'); setSp(n, { replace: true }); }
   }, [sp, admin, setSp]);
 
   return (
     <>
-      <PageHeader title="Integrações" eyebrow="Configuração" description="Gateways de pagamento e checkout próprio. Cada integração tem uma URL de webhook exclusiva e só confirma venda com pagamento aprovado."
-        actions={admin && <Button variant="primary" icon={<Plus className="h-4 w-4" />} onClick={() => setCreating('hotmart')}>Nova integração</Button>} />
+      <PageHeader title="Integrações" eyebrow="Configuração" description="Conecte onde você vende. Só entra como venda o pagamento aprovado." />
 
-      {revealed && <RevealedPanel r={revealed} onDone={() => setRevealed(null)} />}
-
-      {!hasCheckout && q.data && !revealed && admin && <CheckoutHero onStart={() => setCreating('checkout')} />}
-
-      <MetaUtmCard className="mb-6" />
-      <UtmScriptCard className="mb-6" />
+      {revealed && <RevealedPanel key={revealed.token} r={revealed} integ={(q.data?.integrations ?? []).find((i) => i.id === revealed.id)} onSaved={refresh} onDone={() => setRevealed(null)} />}
 
       {q.isError ? <Card><ErrorState error={q.error} onRetry={() => q.refetch()} /></Card>
         : !q.data ? <div className="grid gap-4 xl:grid-cols-2"><Skeleton className="h-64" /><Skeleton className="h-64" /></div>
-        : q.data.integrations.length === 0 ? <Card><EmptyState icon={<Plug />} title="Nenhuma integração" description="Conecte Kiwify, Cakto, Kirvano, Hotmart, Lowify, Wiapay ou o seu checkout próprio para registrar as vendas reais." action={admin && <Button variant="primary" onClick={() => setCreating('hotmart')}>Adicionar integração</Button>} /></Card>
+        : q.data.integrations.length === 0 ? (!admin && <Card><EmptyState icon={<Plug />} title="Nenhuma integração" description="Peça ao administrador da conta para conectar a plataforma de pagamento." /></Card>)
         : (
           <div className="grid gap-5 xl:grid-cols-2">
             {q.data.integrations.map((i) => {
@@ -116,11 +120,11 @@ export default function IntegrationsPage() {
                   <div className="flex flex-wrap items-start justify-between gap-3">
                     <div className="flex min-w-0 flex-1 items-center gap-3">
                       <ProviderMark provider={i.provider} />
-                      <div className="min-w-0"><h2 className="truncate font-semibold">{i.name}</h2><p className="truncate text-xs text-muted">{i.providerLabel} · {i.authMethod}</p></div>
+                      <div className="min-w-0"><h2 className="truncate font-semibold">{i.name}</h2><p className="truncate text-xs text-muted">{i.name === i.providerLabel ? 'Avisos de venda por webhook' : i.providerLabel}</p></div>
                     </div>
                     <div className="flex items-center gap-2">
                       {i.active && !i.sendToMeta && <Badge tone="info"><EyeOff className="h-3 w-3" aria-hidden />Modo sombra</Badge>}
-                      <Badge tone={i.active ? (missingSecret ? 'warn' : 'ok') : 'neutral'} dot>{!i.active ? 'Pausada' : missingSecret ? 'Falta segredo' : 'Ativa'}</Badge>
+                      <Badge tone={i.active ? (missingSecret ? 'warn' : i.lastReceivedAt ? 'ok' : 'info') : 'neutral'} dot>{!i.active ? 'Pausada' : missingSecret ? 'Falta o segredo' : i.lastReceivedAt ? 'Ativa' : 'Aguardando 1ª venda'}</Badge>
                       {admin && <Switch checked={i.active} label={`Ativar ${i.name}`} onChange={(v) => update.mutate({ id: i.id, body: { active: v } })} />}
                     </div>
                   </div>
@@ -144,7 +148,10 @@ export default function IntegrationsPage() {
                     </div>
                     {admin && <Switch checked={i.sendToMeta} label={`Enviar vendas de ${i.name} à Meta`} onChange={(v) => update.mutate({ id: i.id, body: { sendToMeta: v } })} />}
                   </div>
-                  <p className="mt-3 text-xs leading-relaxed text-muted">{HELP[i.provider]}</p>
+                  <details className="group mt-3 text-xs text-muted">
+                    <summary className="inline-flex cursor-pointer list-none items-center gap-1 font-semibold text-primary [&::-webkit-details-marker]:hidden">Como configurar<ChevronDown className="h-3.5 w-3.5 transition group-open:rotate-180" aria-hidden /></summary>
+                    <p className="mt-2 leading-relaxed">{GUIDE[i.provider]?.where}. {GUIDE[i.provider]?.secret} {i.provider !== 'checkout' && NO_DOUBLE} A URL completa só aparece na criação: se perdeu, use “Novo token”.</p>
+                  </details>
 
                   {admin && (
                     <div className="mt-4 flex flex-wrap gap-2 border-t border-border pt-4">
@@ -165,7 +172,7 @@ export default function IntegrationsPage() {
                         </Select>
                       )}
                       <ConfirmButton size="sm" title="Gerar nova URL e token?" description="A URL e o token atuais deixam de funcionar imediatamente. Atualize no gateway (ou baixe o PHP de novo)." confirmLabel="Gerar"
-                        onConfirm={async () => { const r = await post(`/v1/integrations/${i.id}/rotate-token`); setRevealed({ url: r.webhookUrl, token: r.token, provider: i.provider }); }}>Novo token</ConfirmButton>
+                        onConfirm={async () => { const r = await post(`/v1/integrations/${i.id}/rotate-token`); setRevealed({ id: i.id, rotated: true, url: r.webhookUrl, token: r.token, provider: i.provider }); }}>Novo token</ConfirmButton>
                       <ConfirmButton size="sm" variant="ghost" danger title={`Excluir ${i.name}?`} description="Webhooks enviados para esta URL passam a ser recusados." confirmLabel="Excluir"
                         onConfirm={async () => { await del(`/v1/integrations/${i.id}`); await refresh(); }}>Excluir</ConfirmButton>
                     </div>
@@ -175,7 +182,14 @@ export default function IntegrationsPage() {
             })}
           </div>
         )}
-      {creating && <CreateModal initial={creating} pixels={pixels.data?.pixels ?? []} onClose={() => setCreating(null)} onCreated={(r) => { setCreating(null); setRevealed(r); void refresh(); }} />}
+
+      {admin && <PlatformGallery connected={(q.data?.integrations ?? []).map((i) => i.provider)} onPick={setCreating} />}
+
+      <h2 className="mb-4 mt-10 text-lg font-semibold">Para cada venda aparecer com o anúncio certo</h2>
+      <MetaUtmCard className="mb-6" />
+      <UtmScriptCard />
+
+      {creating && <CreateModal provider={creating} pixels={pixels.data?.pixels ?? []} onClose={() => setCreating(null)} onCreated={(r) => { setCreating(null); setRevealed(r); void refresh(); }} />}
       {secretFor && <SecretModal integ={secretFor} onClose={() => setSecretFor(null)} onSave={async (secret) => { await update.mutateAsync({ id: secretFor.id, body: { secret } }); setSecretFor(null); }} />}
     </>
   );
@@ -190,48 +204,93 @@ function Metric({ label, value, tone, small }: { label: string; value: string; t
   );
 }
 
-function CheckoutHero({ onStart }: { onStart: () => void }) {
+/** Vitrine: a pessoa clica na plataforma que já usa. */
+function PlatformGallery({ connected, onPick }: { connected: string[]; onPick: (provider: string) => void }) {
+  const list = useProviders();
   return (
-    <section className="card relative mb-6 overflow-hidden p-6 lg:p-8">
-      <div className="pointer-events-none absolute -right-20 -top-20 h-72 w-72 rounded-full bg-primary/20 blur-3xl" aria-hidden />
-      <div className="pointer-events-none absolute -bottom-24 left-1/3 h-56 w-56 rounded-full bg-accent/10 blur-3xl" aria-hidden />
-      <div className="relative grid gap-8 lg:grid-cols-[1.1fr_1fr] lg:items-center">
-        <div>
-          <Badge tone="primary">Checkout próprio</Badge>
-          <h2 className="mt-3 text-2xl font-semibold">Conecte o seu checkout em 3 passos</h2>
-          <p className="mt-2 text-sm text-muted">Geramos o <code className="rounded bg-surface-2 px-1 py-0.5 font-mono text-[12px]">paytracking.php</code> já configurado — um arquivo independente, que convive com o paytrack_dispatch.php antigo sem misturar nada. Ele envia o PIX gerado e o pagamento aprovado, com order bumps, UTMs e o mesmo event_id do Pixel, e cada envio é assinado.</p>
-          <Button variant="primary" size="lg" className="mt-6" icon={<Plus className="h-4 w-4" />} onClick={onStart}>Criar integração do checkout</Button>
-        </div>
-        <ol className="space-y-3">
-          {[
-            { icon: <Plug />, t: 'Crie a integração', d: 'Defina um segredo para bloquear envios forjados.' },
-            { icon: <Download />, t: 'Baixe o paytracking.php', d: 'URL, token e segredo já vêm preenchidos.' },
-            { icon: <FileCode2 />, t: 'Chame no webhook do gateway', d: 'Uma linha quando o PIX for gerado e outra quando for pago.' },
-          ].map((x, i) => (
-            <li key={x.t} className="flex items-start gap-3 rounded-2xl border border-border bg-surface/70 p-4">
-              <span className="icon-tile-primary h-9 w-9 text-sm font-semibold" aria-hidden>{i + 1}</span>
-              <div><p className="text-sm font-semibold">{x.t}</p><p className="text-xs text-muted">{x.d}</p></div>
-            </li>
-          ))}
-        </ol>
+    <section id="plataformas" className="scroll-mt-20 pt-2" aria-labelledby="plataformas-t">
+      <h2 id="plataformas-t" className={clsx('text-lg font-semibold', connected.length > 0 && 'mt-8')}>{connected.length ? 'Conectar outra plataforma' : 'Onde você vende?'}</h2>
+      <p className="mt-0.5 text-sm text-muted">Clique na plataforma, copie a URL e cole lá. Leva cerca de 2 minutos.</p>
+      <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-4">
+        {list.length === 0 && Array.from({ length: 8 }, (_, i) => <Skeleton key={i} className="h-[76px]" />)}
+        {list.map((p) => {
+          const n = connected.filter((c) => c === p.provider).length;
+          return (
+            <button key={p.provider} type="button" onClick={() => onPick(p.provider)} aria-label={`Conectar ${p.label}`}
+              className="card card-interactive group flex items-center gap-3 p-3.5 text-left sm:p-4">
+              <ProviderMark provider={p.provider} />
+              <span className="min-w-0 flex-1">
+                <span className="block text-sm font-semibold leading-tight">{p.label}</span>
+                <span className={clsx('mt-1 block text-xs', n ? 'text-ok' : 'text-muted')}>{n ? (n > 1 ? `${n} conectadas` : 'Conectada') : 'Conectar'}</span>
+              </span>
+              <Plus className="hidden h-4 w-4 shrink-0 text-subtle transition group-hover:text-primary sm:block" aria-hidden />
+            </button>
+          );
+        })}
       </div>
     </section>
   );
 }
 
-function RevealedPanel({ r, onDone }: { r: Revealed; onDone: () => void }) {
+/** Passo a passo depois de criar: colar a URL, salvar o segredo e ver o primeiro aviso chegar. */
+function ConnectSteps({ r, integ, onSaved }: { r: Revealed; integ?: Integration; onSaved: () => void }) {
+  const toast = useToast();
+  const [secret, setSecret] = useState('');
+  const [busy, setBusy] = useState(false);
+  const g = GUIDE[r.provider];
+  const needsSecret = !!g?.secret;
+  const saved = !!integ?.secretConfigured;
+  const received = !!integ?.lastReceivedAt;
+  const rejected = integ?.stats?.rejected ?? 0;
+  const Step = ({ n, done, title, children }: { n: number; done?: boolean; title: string; children: ReactNode }) => (
+    <li className="flex gap-3 sm:gap-4">
+      <span className={clsx('flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-sm font-bold', done ? 'bg-ok/15 text-ok' : 'bg-primary/15 text-primary')}>{done ? <CheckCircle2 className="h-4 w-4" aria-label="Feito" /> : n}</span>
+      <div className="min-w-0 flex-1 pt-1"><h3 className="font-semibold">{title}</h3><div className="mt-2 space-y-3 text-sm text-muted">{children}</div></div>
+    </li>
+  );
+  return (
+    <ol className="relative mt-6 space-y-7">
+      {Step({ n: 1, title: 'Cole esta URL na plataforma', children: <>
+        <CodeBlock label="URL do webhook" code={r.url} />
+        {r.provider === 'ggcheckout' && r.secret && <CodeBlock label="Secret" code={r.secret} />}
+        <ul className="space-y-1.5">{g?.steps.map((t) => <li key={t} className="flex gap-2"><span aria-hidden>•</span><span>{t}</span></li>)}</ul>
+        <p className="text-xs">{NO_DOUBLE}</p>
+      </> })}
+      {needsSecret && Step({ n: 2, done: saved, title: saved ? 'Segredo salvo' : 'Cole o segredo aqui', children: saved ? <p>Só avisos verdadeiros da plataforma são aceitos.</p> : <>
+        <p>{g!.secret}</p>
+        <form className="flex max-w-xl gap-2" onSubmit={async (e) => {
+          e.preventDefault(); setBusy(true);
+          try { await patch(`/v1/integrations/${r.id}`, { secret }); setSecret(''); toast.ok('Segredo salvo'); onSaved(); } catch (x) { toast.err(x); } finally { setBusy(false); }
+        }}>
+          <Input aria-label="Segredo do webhook" type="password" autoComplete="off" value={secret} onChange={(e) => setSecret(e.target.value)} />
+          <Button type="submit" variant="primary" loading={busy} disabled={secret.trim().length < 4}>Salvar</Button>
+        </form>
+        <p className="text-xs">Sem ele, os avisos são recusados por segurança e nenhuma venda entra.</p>
+      </> })}
+      {!r.rotated && Step({ n: needsSecret ? 3 : 2, done: received, title: received ? 'Primeiro aviso recebido. Tudo pronto!' : 'Aguardando o primeiro aviso…', children: received ? <p>As próximas vendas aparecem sozinhas em Vendas.</p> : <>
+        <p className="flex items-center gap-2"><Spinner className="h-4 w-4 shrink-0" />Faça uma venda de teste. Esta tela avisa sozinha quando chegar.</p>
+        {rejected > 0 && <p className="text-warn">Chegou um aviso, mas ele foi recusado: {saved ? 'o segredo não confere com o da plataforma.' : 'falta salvar o segredo no passo 2.'}</p>}
+      </> })}
+    </ol>
+  );
+}
+
+function RevealedPanel({ r, integ, onSaved, onDone }: { r: Revealed; integ?: Integration; onSaved: () => void; onDone: () => void }) {
   const isCheckout = r.provider === 'checkout';
   const endpoint = checkoutEndpoint(r.url);
   const [downloaded, setDownloaded] = useState(false);
+  const top = useRef<HTMLElement>(null);
+  // o painel entra acima da lista: leva a pessoa até ele, senão o passo a passo fica fora da tela
+  useEffect(() => { top.current?.scrollIntoView({ block: 'start' }); }, []);
   return (
-    <section className="card relative mb-6 overflow-hidden border-ok/30 p-6 animate-slide-up">
+    <section ref={top} className="card relative mb-6 scroll-mt-20 overflow-hidden border-ok/30 p-5 animate-slide-up sm:p-6">
       <div className="pointer-events-none absolute -right-16 -top-16 h-56 w-56 rounded-full bg-ok/10 blur-3xl" aria-hidden />
       <div className="relative flex flex-wrap items-start justify-between gap-3">
         <div className="flex items-start gap-3">
-          <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-ok/15 text-ok" aria-hidden><CheckCircle2 className="h-5 w-5" /></span>
+          <ProviderMark provider={r.provider} className="h-10 w-10" />
           <div>
-            <h2 className="text-lg font-semibold">{isCheckout ? 'Checkout próprio conectado' : 'Integração criada'}</h2>
-            <p className="text-sm text-muted">Copie agora: o token não será exibido novamente.</p>
+            <h2 className="text-lg font-semibold">{isCheckout ? 'Checkout próprio criado' : r.rotated ? 'Nova URL gerada' : `Conectar ${integ?.providerLabel ?? 'plataforma'}`}</h2>
+            <p className="text-sm text-muted">{isCheckout ? 'Copie agora: o token não será exibido novamente.' : 'Copie a URL agora: ela não será exibida de novo.'}</p>
           </div>
         </div>
         <Button size="sm" onClick={onDone}>Concluído</Button>
@@ -276,59 +335,42 @@ function RevealedPanel({ r, onDone }: { r: Revealed; onDone: () => void }) {
           </div>
         </div>
       ) : (
-        <div className="relative mt-5 space-y-3">
-          <CodeBlock label="URL do webhook (cole no painel do gateway)" code={r.url} />
-          {r.provider === 'ggcheckout' && r.secret && <CodeBlock label="Secret (cole no campo Secret do webhook na GG Checkout)" code={r.secret} />}
-        </div>
+        <ConnectSteps r={r} integ={integ} onSaved={onSaved} />
       )}
     </section>
   );
 }
 
-function CreateModal({ initial, pixels, onClose, onCreated }: { initial: string; pixels: any[]; onClose: () => void; onCreated: (r: Revealed) => void }) {
+function CreateModal({ provider, pixels, onClose, onCreated }: { provider: string; pixels: any[]; onClose: () => void; onCreated: (r: Revealed) => void }) {
   const toast = useToast();
-  const providers = useQuery({ queryKey: ['providers'], queryFn: () => get('/v1/integrations/providers') });
-  const [provider, setProvider] = useState(initial);
   const [secret, setSecret] = useState('');
   const [pixel, setPixel] = useState('');
   const [unit, setUnit] = useState<'major' | 'minor'>('major');
   const [sendToMeta, setSendToMeta] = useState(true);
   const [busy, setBusy] = useState(false);
-  const list: Array<{ provider: string; label: string; authMethod: string; requiresSecret: boolean; configurableAmountUnit: boolean }> = providers.data?.providers ?? [];
-  const meta = list.find((p) => p.provider === provider);
+  const meta = useProviders().find((p) => p.provider === provider);
   const isCheckout = provider === 'checkout';
   return (
-    <Modal open size="lg" onClose={onClose} title="Nova integração" description="Escolha de onde vêm as vendas." footer={<>
+    <Modal open size="lg" onClose={onClose} title={`Conectar ${meta?.label ?? 'plataforma'}`} description={isCheckout ? GUIDE.checkout!.steps[0] : 'Confira as opções e gere a sua URL. O próximo passo mostra onde colar.'} footer={<>
       <Button variant="ghost" onClick={onClose}>Cancelar</Button>
-      <Button variant="primary" loading={busy} disabled={!!meta?.requiresSecret && secret.length < 4} onClick={async () => {
+      <Button variant="primary" loading={busy} disabled={secret.length > 0 && secret.length < 4} onClick={async () => {
         setBusy(true);
         try {
-          const r = await post('/v1/integrations', { provider, secret: secret || undefined, defaultPixelId: pixel || undefined, amountUnit: unit, sendToMeta });
-          onCreated({ url: r.webhookUrl, token: r.token, provider, secret: secret || undefined, sendToMeta });
+          const sec = provider === 'ggcheckout' ? randomSecret() : secret || undefined; // na GG quem define o Secret somos nós
+          const r = await post('/v1/integrations', { provider, secret: sec, defaultPixelId: pixel || undefined, amountUnit: unit, sendToMeta });
+          onCreated({ id: r.integration.id, url: r.webhookUrl, token: r.token, provider, secret: sec, sendToMeta });
         } catch (e) { toast.err(e); } finally { setBusy(false); }
-      }}>Criar integração</Button>
+      }}>{isCheckout ? 'Criar integração' : 'Gerar minha URL'}</Button>
     </>}>
       <div className="space-y-5">
-        <fieldset>
-          <legend className="label">Origem das vendas</legend>
-          <div role="radiogroup" aria-label="Origem das vendas" className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-            {(list.length ? list : [{ provider: 'checkout', label: 'Checkout próprio' }] as any[]).map((p) => (
-              <button key={p.provider} type="button" role="radio" aria-checked={provider === p.provider} onClick={() => setProvider(p.provider)}
-                className={clsx('flex flex-col items-center gap-2 rounded-2xl border p-3 text-center text-[13px] font-medium transition',
-                  provider === p.provider ? 'border-primary bg-primary/[0.07] ring-2 ring-primary/25' : 'border-border hover:border-border-strong hover:bg-surface-2/60')}>
-                <ProviderMark provider={p.provider} className="h-9 w-9" />{p.label}
-              </button>
-            ))}
-          </div>
-        </fieldset>
-        <p className="rounded-xl bg-surface-2/60 p-3 text-xs leading-relaxed text-muted"><Webhook className="mr-1 inline h-3.5 w-3.5" aria-hidden />{HELP[provider]}</p>
-        <Field label={meta?.requiresSecret ? 'Segredo do webhook (obrigatório)' : isCheckout ? 'Segredo de assinatura (recomendado)' : 'Segredo (opcional)'} htmlFor="sec"
-          hint={isCheckout ? 'Vai junto no paytracking.php. Com ele, o PayTracking só aceita envios assinados com HMAC-SHA256.' : meta?.authMethod}>
-          <div className="flex gap-2">
-            <Input id="sec" type="password" autoComplete="off" value={secret} onChange={(e) => setSecret(e.target.value)} />
-            {(isCheckout || provider === 'ggcheckout') && <Button onClick={() => setSecret(`whsec_${Array.from(crypto.getRandomValues(new Uint8Array(24)), (b) => b.toString(16).padStart(2, '0')).join('')}`)}>Gerar</Button>}
-          </div>
-        </Field>
+        {isCheckout && (
+          <Field label="Segredo de assinatura (recomendado)" htmlFor="sec" hint="Vai junto no paytracking.php. Com ele, o PayTracking só aceita envios assinados com HMAC-SHA256.">
+            <div className="flex gap-2">
+              <Input id="sec" type="password" autoComplete="off" value={secret} onChange={(e) => setSecret(e.target.value)} />
+              <Button onClick={() => setSecret(randomSecret())}>Gerar</Button>
+            </div>
+          </Field>
+        )}
         <div className="grid gap-4 sm:grid-cols-2">
           <Field label="Pixel padrão" htmlFor="px" hint="Usado quando o produto da venda não estiver em nenhum pixel.">
             <Select id="px" value={pixel} onChange={(e) => setPixel(e.target.value)}>
