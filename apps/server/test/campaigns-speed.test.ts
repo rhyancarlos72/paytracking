@@ -48,4 +48,39 @@ describe('velocidade de Campanhas', () => {
     await env.db.query(`UPDATE meta_insights_cache SET fetched_at = now() - interval '20 minutes'`);
     expect((await acc.client.get('/v1/meta/campaigns?preset=today')).data.ageSec).toBeGreaterThan(1000);
   });
+
+  it('período novo: aproveita a lista guardada, pede só os números e depois confere com a busca completa', async () => {
+    await env.db.query('DELETE FROM meta_connections');
+    const acc = await connect();
+    const seen = meta(1);
+    await acc.client.get('/v1/meta/campaigns?preset=today');
+    env.fake.reset();
+    const full = meta(400);
+    const asked: string[] = [];
+    env.fake.on(/act_9\/insights/, (u) => {
+      const level = u.searchParams.get('level')!; asked.push(level);
+      return json(200, { data: [{ [`${level}_id`]: level === 'campaign' ? '100001' : '200001', spend: '12.50', account_currency: 'BRL' }] });
+    });
+    const t = Date.now();
+    const r = await acc.client.get('/v1/meta/campaigns?preset=last_7d');
+    expect(r.status).toBe(200);
+    expect(Date.now() - t).toBeLessThan(390);
+    expect(asked.sort()).toEqual(['adset', 'campaign']);
+    expect(r.data.rows[0]).toMatchObject({ id: '100001', name: 'Camp' });
+    expect(JSON.stringify(r.data.rows[0])).toContain('1250');
+    expect(r.data.ageSec).toBeGreaterThan(3000);
+    await new Promise((x) => setTimeout(x, 700));
+    expect(full.calls).toBe(2);
+    expect((await acc.client.get('/v1/meta/campaigns?preset=last_7d')).data.ageSec).toBeLessThan(5);
+    expect(seen.calls).toBe(2);
+  });
+
+  it('início rápido recusado pela Meta: segue pela busca completa', async () => {
+    await env.db.query('DELETE FROM meta_connections');
+    const acc = await connect();
+    meta(1);
+    await acc.client.get('/v1/meta/campaigns?preset=today');
+    env.fake.on(/act_9\/insights/, () => json(400, { error: { message: 'não', code: 100 } }));
+    expect((await acc.client.get('/v1/meta/campaigns?preset=last_7d')).data).toMatchObject({ connected: true, ageSec: 0, rows: [{ id: '100001' }] });
+  });
 });

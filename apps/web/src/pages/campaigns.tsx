@@ -26,6 +26,7 @@ interface Resp { connected: boolean; /** idade dos dados da Meta, em segundos */
 type Source = 'tracked' | 'meta';
 type SortKey = 'name' | 'spend' | 'sales' | 'pending' | 'revenue' | 'roas' | 'cpa' | 'ctr' | 'cpc' | 'uclicks';
 
+const PAGE = 50;
 const WIDE = '(min-width: 768px)';
 function useWide() {
   const [w, setW] = useState(() => matchMedia(WIDE).matches);
@@ -92,9 +93,9 @@ export default function CampaignsPage() {
     },
     gcTime: CAMPAIGNS_GC_MS,
     retry: 1,
-    // veio uma cópia mais antiga (o servidor já está buscando a nova): confere de novo em 5 s, no máximo 3 vezes;
+    // veio uma cópia mais antiga (o servidor já está buscando a nova): confere de novo em 5 s, no máximo 6 vezes;
     // no resto do tempo a cada 3 min, porque os dados da Meta mudam pouco minuto a minuto
-    refetchInterval: (x) => ((x.state.data?.ageSec ?? 0) > 120 && staleRuns.current <= 3 ? 5000 : 180_000),
+    refetchInterval: (x) => ((x.state.data?.ageSec ?? 0) > 120 && staleRuns.current <= 6 ? 5000 : 180_000),
   });
   const wide = useWide();
   const [slow, setSlow] = useState(false);
@@ -205,6 +206,10 @@ export default function CampaignsPage() {
     return [...list].sort((a, b) => (val(a) > val(b) ? 1 : val(a) < val(b) ? -1 : 0) * sort.dir);
   }, [all, sort, search, status, onlySales]);
 
+  // contas com mais de 1.000 campanhas: desenha aos poucos (os totais acima somam todas)
+  const [limit, setLimit] = useState(PAGE);
+  useEffect(() => setLimit(PAGE), [level, campaignIds, adsetIds, search, status, onlySales, sort, period.preset, period.since, period.until]);
+  const shown = rows.slice(0, limit);
   const tot = rows.reduce((t, x) => ({ spend: t.spend + x.spend, revenue: t.revenue + x.revenue, sales: t.sales + x.sales, pending: t.pending + x.pending, pendingRevenue: t.pendingRevenue + x.pendingRevenue, clicks: t.clicks + x.r.linkClicks, uclicks: t.uclicks + (x.r.uniqueLinkClicks ?? 0), lpv: t.lpv + x.r.landingPageViews }), { spend: 0, revenue: 0, sales: 0, pending: 0, pendingRevenue: 0, clicks: 0, uclicks: 0, lpv: 0 });
   const totRoas = tot.spend > 0 ? tot.revenue / tot.spend : null;
   const profit = tot.revenue - tot.spend;
@@ -470,7 +475,7 @@ export default function CampaignsPage() {
                   <>
                     {/* celular: cartões (só um dos dois formatos é montado: o escondido pesava no celular) */}
                     {!wide && <ul className="divide-y divide-border">
-                      {rows.map(({ r, sales, pending, revenue, spend, roas, cpa, cpc, active }) => (
+                      {shown.map(({ r, sales, pending, revenue, spend, roas, cpa, cpc, active }) => (
                         <li key={r.id} className={clsx('p-4', spend > 0 && sales === 0 && 'bg-err/[0.03]', selected.has(r.id) && 'bg-primary/[0.05]')}>
                           <div className="flex items-start justify-between gap-3">
                             <div className="min-w-0">
@@ -504,9 +509,9 @@ export default function CampaignsPage() {
                         <thead><tr>
                           <th className="w-10">
                             <input type="checkbox" aria-label={`Selecionar tod${fem ? 'as' : 'os'} da lista`} className="h-4 w-4 accent-[rgb(var(--primary))]" disabled={!!bulk}
-                              checked={rows.length > 0 && rows.every((x) => selected.has(x.r.id))}
-                              ref={(el) => { if (el) el.indeterminate = rows.some((x) => selected.has(x.r.id)) && !rows.every((x) => selected.has(x.r.id)); }}
-                              onChange={(e) => setSelected(e.target.checked ? new Set(rows.map((x) => x.r.id)) : new Set())} />
+                              checked={shown.length > 0 && shown.every((x) => selected.has(x.r.id))}
+                              ref={(el) => { if (el) el.indeterminate = shown.some((x) => selected.has(x.r.id)) && !shown.every((x) => selected.has(x.r.id)); }}
+                              onChange={(e) => setSelected(e.target.checked ? new Set(shown.map((x) => x.r.id)) : new Set())} />
                           </th>
                           {header('name', level === 'campaign' ? 'Campanha' : level === 'adset' ? 'Conjunto' : 'Anúncio', false)}
                           <th>Orçamento</th>
@@ -514,7 +519,7 @@ export default function CampaignsPage() {
                           {header('ctr', 'CTR')}{header('cpc', 'CPC')}{header('uclicks', 'Únicos')}<th className="text-right">Connect</th>
                         </tr></thead>
                         <tbody>
-                          {rows.map(({ r, sales, pending, pendingRevenue, revenue, spend, roas, cpa, cpc, active }) => (
+                          {shown.map(({ r, sales, pending, pendingRevenue, revenue, spend, roas, cpa, cpc, active }) => (
                             <tr key={r.id} className={clsx('group', spend > 0 && sales === 0 && 'bg-err/[0.03]', selected.has(r.id) && 'bg-primary/[0.05]')}>
                               <td><input type="checkbox" aria-label={`Selecionar ${hideNames ? alias(kind, r.name) : r.name}`} className="h-4 w-4 accent-[rgb(var(--primary))]" checked={selected.has(r.id)} disabled={!!bulk}
                                 onChange={(e) => toggle(r.id, e.target.checked)} /></td>
@@ -575,6 +580,12 @@ export default function CampaignsPage() {
                         </tfoot>
                       </table>
                     </div>}
+                    {rows.length > shown.length && (
+                      <div className="flex flex-wrap items-center justify-center gap-3 border-t border-border p-4">
+                        <p className="text-xs text-muted">Mostrando {int(shown.length)} de {int(rows.length)}</p>
+                        <Button size="sm" onClick={() => setLimit((n) => n + PAGE)}>Mostrar mais {int(Math.min(PAGE, rows.length - shown.length))}</Button>
+                      </div>
+                    )}
                   </>
                 )}
             </div>

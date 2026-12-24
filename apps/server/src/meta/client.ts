@@ -159,6 +159,18 @@ export class MetaClient {
     });
   }
 
+  /** Só os números do período por campanha/conjunto/anúncio (vem apenas quem teve entrega: rápido em conta grande). */
+  insightsByLevel(accountId: string, level: 'campaign' | 'adset' | 'ad', since: string, until: string, campaignIds: string[] = [], adsetIds: string[] = []) {
+    const filter = [
+      ...(campaignIds.length ? [{ field: 'campaign.id', operator: 'IN', value: campaignIds }] : []),
+      ...(adsetIds.length ? [{ field: 'adset.id', operator: 'IN', value: adsetIds }] : []),
+    ];
+    return this.getAll(`/${accountId}/insights`, {
+      level, fields: `${level}_id,${INSIGHT_FIELDS}`, time_range: JSON.stringify({ since, until }), limit: '500',
+      ...(filter.length ? { filtering: JSON.stringify(filter) } : {}),
+    });
+  }
+
   campaigns(accountId: string, since: string, until: string) {
     return this.getAll(`/${accountId}/campaigns`, {
       fields: `id,name,status,effective_status,objective,daily_budget,lifetime_budget,insights.time_range(${JSON.stringify({ since, until })}){${INSIGHT_FIELDS}}`,

@@ -183,6 +183,33 @@ export interface EntityRow extends MetricRow {
   lifetimeBudgetMinor: string | null;
 }
 
+/**
+ * Período ainda não aberto numa conta grande: a lista completa leva 10–16 s na Meta (1.000+ campanhas). Se a lista de
+ * outro período já está guardada, reaproveita nomes, situação e orçamento e pede só os números do período.
+ * O resultado entra como "vencido": é mostrado na hora e a busca completa em segundo plano o substitui.
+ * Qualquer falha aqui só faz seguir o caminho normal.
+ */
+async function quickStart(ctx: Ctx, orgId: string, conn: Connection, level: 'campaign' | 'adset' | 'ad', key: string, since: string, until: string, campaignIds: string[], adsetIds: string[]) {
+  try {
+    const r = await ctx.db.query(
+      `SELECT data FROM meta_insights_cache
+        WHERE org_id = $1 AND cache_key LIKE $2 AND fetched_at > now() - interval '24 hours'
+          AND NOT EXISTS (SELECT 1 FROM meta_insights_cache k WHERE k.org_id = $1 AND k.cache_key = $3 AND k.fetched_at > now() - make_interval(secs => $4))
+        ORDER BY fetched_at DESC LIMIT 1`,
+      [orgId, `${level}:${conn.accountId!.replace(/_/g, '\\_')}:____-__-__:____-__-__:`, key, STALE_MAX_SEC]);
+    const list = r.rows[0]?.data;
+    if (!Array.isArray(list) || !list.length) return;
+    const inC = new Set(campaignIds); const inS = new Set(adsetIds);
+    const base = list.filter((x: any) => (!inC.size || inC.has(String(x.campaign_id))) && (!inS.size || inS.has(String(x.adset_id))));
+    if (!base.length) return;
+    const nums = new Map((await conn.client.insightsByLevel(conn.accountId!, level, since, until, campaignIds, adsetIds)).map((i: any) => [String(i[`${level}_id`]), i]));
+    const data = base.map(({ insights: _old, ...x }: any) => (nums.has(String(x.id)) ? { ...x, insights: { data: [nums.get(String(x.id))] } } : x));
+    await ctx.db.query(
+      `INSERT INTO meta_insights_cache(org_id, cache_key, data, fetched_at) VALUES ($1, $2, $3, now() - interval '1 hour') ON CONFLICT (org_id, cache_key) DO NOTHING`,
+      [orgId, key, JSON.stringify(data)]);
+  } catch (e) { ctx.log.warn({ err: String(e).slice(0, 200) }, 'início rápido das campanhas falhou'); }
+}
+
 export async function entities(
   ctx: Ctx, orgId: string, level: 'campaign' | 'adset' | 'ad', since: string, until: string, campaignIds: string[] = [], adsetIds: string[] = [],
   fresh = false,
@@ -191,6 +218,7 @@ export async function entities(
   if (!conn || !conn.accountId || conn.status !== 'active') return null;
   try {
     const key = `${level}:${conn.accountId}:${since}:${until}:${campaignIds.join(',')}${adsetIds.length ? `:${adsetIds.join(',')}` : ''}`;
+    if (!fresh) await quickStart(ctx, orgId, conn, level, key, since, until, campaignIds, adsetIds);
     const raw = await cached(ctx, orgId, key, Math.min(ttlFor(until), 120), () =>
       level === 'campaign' ? conn.client.campaigns(conn.accountId!, since, until)
         : level === 'adset' ? conn.client.adsets(conn.accountId!, since, until, campaignIds)
