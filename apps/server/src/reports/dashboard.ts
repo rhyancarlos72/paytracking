@@ -92,7 +92,7 @@ async function currenciesInUse(ctx: Ctx, orgId: string): Promise<string[]> {
   return r.rows.map((x) => String(x.currency).trim());
 }
 
-async function windowKpis(ctx: Ctx, org: OrgSummary, w: ReportWindow, f: DashboardFilters, withMeta: boolean, breakdown = false) {
+export async function windowKpis(ctx: Ctx, org: OrgSummary, w: ReportWindow, f: DashboardFilters, withMeta: boolean, breakdown = false) {
   const meta = withMeta && !f.pixelId && !f.provider ? await accountDaily(ctx, org.id, w.since, w.until).catch(() => null) : null;
   const fx = await FxTable.loadFor(ctx, [org.reporting_currency, ...(await currenciesInUse(ctx, org.id)), meta?.currency ?? ''], w.since, w.until);
   const confirmed = await salesBuckets(ctx, org, w, f, fx, 'approved_at', `status = 'approved'`);

@@ -325,6 +325,7 @@ function Notifications() {
   return (
     <div className="space-y-6">
       <PushCard />
+      <AutoNoticesCard />
       <NotifyStyleCard />
       <SaleSoundCard />
     </div>
@@ -454,6 +455,66 @@ function PushCard() {
           <strong className="text-fg">Som:</strong> com o app fechado, o celular toca o som de notificação dele (Android e iPhone não permitem som personalizado em notificações de sites).
           Com o painel aberto, toca o som escolhido abaixo. No Android, em Configurações → Apps → Chrome (ou PayTracking) → Notificações, você pode escolher o som e deixar o aviso como “prioritário”.
         </p>
+      </div>
+    </Card>
+  );
+}
+
+interface AutoNotices { midday: boolean; night: boolean; lowBalance: boolean; lowBalanceAt: number }
+
+/** Resultado do dia às 12h e às 22h e saldo dos anúncios acabando. */
+function AutoNoticesCard() {
+  const s = useSession();
+  const toast = useToast();
+  const qc = useQueryClient();
+  const q = useQuery<AutoNotices>({ queryKey: ['auto-notices'], queryFn: () => get('/v1/push/auto') });
+  const [limit, setLimit] = useState('');
+  useEffect(() => { if (q.data) setLimit(String(q.data.lowBalanceAt)); }, [q.data]);
+  const canEdit = s.role === 'owner' || s.role === 'admin';
+  const save = useMutation({
+    mutationFn: (v: Partial<AutoNotices>) => put<AutoNotices>('/v1/push/auto', v),
+    onSuccess: (d) => { qc.setQueryData(['auto-notices'], d); toast.ok('Avisos atualizados'); },
+    onError: (e) => toast.err(e),
+  });
+  const now = useMutation({
+    mutationFn: () => post<{ sent: number }>('/v1/push/report-now'),
+    onSuccess: (r) => (r.sent ? toast.ok('Resultado de hoje enviado', 'A notificação chega em alguns segundos.')
+      : toast.err(new Error('Ative as notificações neste dispositivo primeiro.'), 'Nenhum aparelho recebeu')),
+    onError: (e) => toast.err(e),
+  });
+  const d = q.data;
+  const n = Number(limit);
+  const valid = /^\d+$/.test(limit) && n >= 1 && n <= 1_000_000;
+  const row = (key: 'midday' | 'night' | 'lowBalance', title: string, text: string) => (
+    <div className="flex items-start justify-between gap-4">
+      <div className="min-w-0">
+        <p className="text-sm font-semibold">{title}</p>
+        <p className="mt-0.5 text-xs leading-relaxed text-muted">{text}</p>
+      </div>
+      <Switch label={title} checked={!!d?.[key]} disabled={!canEdit || !d || save.isPending} onChange={(v) => save.mutate({ [key]: v })} />
+    </div>
+  );
+  return (
+    <Card title="Avisos automáticos" icon={<Bell />}
+      description="Chegam no celular sem você abrir o painel. O ROI do aviso é o mesmo número do ROAS no Resumo.">
+      <div className="space-y-5">
+        {row('midday', 'Parcial do meio-dia', 'Às 12h: lucro até agora, ROI e número de vendas.')}
+        {row('night', 'Resultado do dia', 'Às 22h: quanto você lucrou, o ROI e quantas vendas fez.')}
+        {row('lowBalance', 'Saldo dos anúncios acabando', 'Para contas pré-pagas (PIX ou boleto). O saldo é conferido a cada 30 minutos. Conta no cartão não tem saldo para acompanhar.')}
+        {d?.lowBalance && (
+          <form className="flex items-end gap-3" onSubmit={(e) => { e.preventDefault(); if (valid) save.mutate({ lowBalanceAt: n }); }}>
+            <div className="w-48">
+              <Field label="Avisar com quanto de saldo" htmlFor="lb" error={limit && !valid ? 'Use um número inteiro, a partir de 1.' : undefined}>
+                <Input id="lb" inputMode="numeric" disabled={!canEdit} value={limit} onChange={(e) => setLimit(e.target.value.trim())} />
+              </Field>
+            </div>
+            {canEdit && <Button type="submit" disabled={!valid || n === d.lowBalanceAt} loading={save.isPending}>Salvar valor</Button>}
+          </form>
+        )}
+        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border pt-4">
+          <p className="text-xs text-muted">{canEdit ? 'Horários no fuso da sua conta. Dia sem venda e sem gasto não gera aviso.' : 'Só o dono ou um administrador pode alterar.'}</p>
+          <Button loading={now.isPending} onClick={() => now.mutate()} icon={<Send className="h-4 w-4" />}>Receber o resultado agora</Button>
+        </div>
       </div>
     </Card>
   );

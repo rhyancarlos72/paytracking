@@ -6,6 +6,7 @@ import { onWake } from './capi/wake.js';
 import { cleanupEvents } from './maintenance/events.js';
 import { reconcileBilling } from './billing/routes.js';
 import { runReengage } from './maintenance/reengage.js';
+import { startAutoNotices } from './notifications/auto.js';
 
 /**
  * Worker: entrega da CAPI (loop curto), câmbio (a cada 6h), retenção e manutenção (a cada hora).
@@ -121,5 +122,6 @@ export function startWorker(ctx: Ctx, opts: { intervalMs?: number; idleMaxMs?: n
     }
   };
   const done = loop();
-  return { stop: async () => { stopped = true; offWake(); wakeUp?.(); await done; } };
+  const notices = startAutoNotices(ctx);
+  return { stop: async () => { stopped = true; offWake(); wakeUp?.(); await Promise.all([done, notices.stop()]); } };
 }

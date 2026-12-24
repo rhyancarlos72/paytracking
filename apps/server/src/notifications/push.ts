@@ -2,7 +2,7 @@ import webpush from 'web-push';
 import type { Ctx } from '../context.js';
 import { getVapidKeys } from './vapid.js';
 
-export interface PushPayload { title: string; body: string; url?: string; tag?: string; kind?: 'sale' | 'test' | 'alert' }
+export interface PushPayload { title: string; body: string; url?: string; tag?: string; kind?: 'sale' | 'test' | 'alert' | 'report'; ttlSeconds?: number }
 export interface PushResult { sent: number; failed: number; removed: number; configured: boolean }
 
 /**
@@ -20,7 +20,7 @@ async function deliver(ctx: Ctx, subs: Array<{ id: string; endpoint: string; p25
         { endpoint: s.endpoint, keys: { p256dh: s.p256dh, auth: s.auth } },
         body,
         // urgência alta: o Android entrega na hora mesmo com a tela apagada (economia de bateria)
-        { TTL: 6 * 3600, urgency: 'high', topic: undefined, vapidDetails: { subject: vapid.subject, publicKey: vapid.publicKey, privateKey: vapid.privateKey } },
+        { TTL: payload.ttlSeconds ?? 6 * 3600, urgency: 'high', topic: undefined, vapidDetails: { subject: vapid.subject, publicKey: vapid.publicKey, privateKey: vapid.privateKey } },
       );
       const res = await ctx.fetch(req.endpoint, {
         method: req.method,

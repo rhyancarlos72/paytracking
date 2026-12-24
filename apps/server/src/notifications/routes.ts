@@ -2,6 +2,10 @@ import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import type { Ctx } from '../context.js';
 import { auth, parse, requireRole } from '../lib/http.js';
+import { localDate } from '@pt/domain';
+import { resolveAlert } from '../capi/outbox.js';
+import { hit } from '../lib/rate-limit.js';
+import { dayResult, LOW_BALANCE_ALERT, reportPayload } from './auto.js';
 import { sendPushToUser } from './push.js';
 import { getNotifyStyle, saleTexts } from './style.js';
 import { getVapidKeys } from './vapid.js';
@@ -74,6 +78,37 @@ export function pushRoutes(app: FastifyInstance, ctx: Ctx) {
     return sendPushToUser(ctx, a.user.id, a.org.id, {
       kind: 'test', title: `${t.title} (teste)`, body: t.body, url: '/', tag: `test-${Date.now()}`,
     });
+  });
+
+  /** Avisos automáticos: resultado do dia (12h e 22h) e saldo de anúncios acabando. */
+  const autoNotices = async (orgId: string) => {
+    const r = await ctx.db.query('SELECT notify_midday, notify_night, notify_low_balance, notify_low_balance_at FROM organizations WHERE id = $1', [orgId]);
+    const o = r.rows[0];
+    return { midday: o.notify_midday as boolean, night: o.notify_night as boolean, lowBalance: o.notify_low_balance as boolean, lowBalanceAt: Number(o.notify_low_balance_at) };
+  };
+  app.get('/v1/push/auto', async (req) => autoNotices(auth(req).org.id));
+
+  app.put('/v1/push/auto', async (req) => {
+    const a = requireRole(req, 'admin');
+    const b = parse(z.object({
+      midday: z.boolean().optional(), night: z.boolean().optional(), lowBalance: z.boolean().optional(),
+      lowBalanceAt: z.number().int().min(1).max(1_000_000).optional(),
+    }), req.body);
+    await ctx.db.query(
+      `UPDATE organizations SET notify_midday = COALESCE($2, notify_midday), notify_night = COALESCE($3, notify_night),
+              notify_low_balance = COALESCE($4, notify_low_balance), notify_low_balance_at = COALESCE($5, notify_low_balance_at),
+              low_balance_state = CASE WHEN $4 = false THEN NULL ELSE low_balance_state END, updated_at = now() WHERE id = $1`,
+      [a.org.id, b.midday ?? null, b.night ?? null, b.lowBalance ?? null, b.lowBalanceAt ?? null]);
+    if (b.lowBalance === false) await resolveAlert(ctx.db, a.org.id, LOW_BALANCE_ALERT);
+    return autoNotices(a.org.id);
+  });
+
+  /** "Receber agora": o resultado de hoje, só nos aparelhos de quem pediu. */
+  app.post('/v1/push/report-now', async (req) => {
+    const a = requireRole(req, 'viewer');
+    await hit(ctx.db, `report-now:${a.user.id}`, 10, 3600);
+    const p = reportPayload('midday', await dayResult(ctx, a.org), localDate(ctx.now(), a.org.timezone));
+    return sendPushToUser(ctx, a.user.id, a.org.id, { ...p, tag: `report-now-${Date.now()}` });
   });
 
   /** Título e assinatura das notificações de venda (push e aviso no painel). */

@@ -2,7 +2,8 @@ import { createECDH, randomBytes } from 'node:crypto';
 import { createRequire } from 'node:module';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { deviceName } from '../src/notifications/routes.js';
-import { newAccount, newIntegration, newPixel, setup, type TestEnv } from './helpers.js';
+import { runBalanceCheck, runDayReports } from '../src/notifications/auto.js';
+import { json, newAccount, newIntegration, newPixel, setup, type TestEnv } from './helpers.js';
 
 // http_ece é a criptografia de payload do Web Push (dependência do web-push)
 const ece = createRequire(createRequire(import.meta.url).resolve('web-push'))('http_ece') as {
@@ -153,5 +154,101 @@ describe('Web Push (notificações no celular)', () => {
   it('nome do dispositivo', () => {
     expect(deviceName('Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit Version/18.0 Mobile Safari/604.1')).toBe('iPhone · Safari');
     expect(deviceName('Mozilla/5.0 (Windows NT 10.0) Chrome/130 Safari/537.36 Edg/130')).toBe('Windows · Edge');
+  });
+
+  describe('avisos automáticos', () => {
+    const at = (iso: string) => { env.now.value = new Date(iso); };
+    afterAll(() => { env.now.value = new Date(); });
+    const DAY = new Date(Date.now() + 86_400_000).toISOString().slice(0, 10); // amanhã: o dia só tem as vendas deste teste
+    const hour = (h: number, m = 0) => at(new Date(Date.parse(`${DAY}T00:00:00-03:00`) + (h * 60 + m) * 60_000).toISOString());
+    let balance = '80,00';
+    let spend: string | null = '100.00';
+    const metaAccount = async () => {
+      const acc = await newAccount(env);
+      await env.db.query('DELETE FROM push_subscriptions');
+      await env.db.query(`UPDATE meta_connections SET status = 'expired'`);
+      await env.db.query(`UPDATE organizations SET plan_status = 'exempt', timezone = 'America/Sao_Paulo' WHERE id = $1`, [acc.orgId]);
+      await env.db.query(`INSERT INTO meta_connections(org_id, access_token_enc, selected_ad_account_id, ad_account_currency, status) VALUES ($1, $2, 'act_55', 'BRL', 'active')`, [acc.orgId, env.ctx.box.encrypt('TOK')]);
+      env.fake.on(/me\/adaccounts/, () => json(200, { data: [{ account_id: '55', name: 'Loja Secreta', account_status: 1, currency: 'BRL', is_prepay_account: true, balance: '0', spend_cap: '0', amount_spent: '0', funding_source_details: { type: 20, display_string: `Saldo disponível (R$${balance} BRL)` } }] }));
+      env.fake.on(/act_55\/insights/, () => (spend === null ? json(400, { error: { message: 'falhou', code: 100 } })
+        : json(200, { data: [{ date_start: DAY, date_stop: DAY, spend, account_currency: 'BRL' }] })));
+      const dev = fakeDevice('auto');
+      await acc.client.post('/v1/push/subscriptions', dev.sub);
+      pushService();
+      captured.length = 0;
+      const msgs = () => captured.filter((c) => c.url === dev.sub.endpoint).map((c) => { const m = dev.decrypt(c.body); return { ...m, title: m.title.replace(/\s/g, ' '), body: m.body.replace(/\s/g, ' ') }; });
+      const sale = (id: string, minor: number) => env.db.query(`INSERT INTO payments(org_id, provider, transaction_id, status, amount_minor, currency, approved_at, created_at)
+        VALUES ($1, 'checkout', $2, 'approved', $3, 'BRL', $4, $4)`, [acc.orgId, id, minor, `${DAY}T09:00:00-03:00`]);
+      return { acc, msgs, sale };
+    };
+
+    it('12h e 22h: lucro, ROI e vendas, uma vez cada; prejuízo não ganha parabéns', async () => {
+      spend = '100.00';
+      const { msgs, sale } = await metaAccount();
+      await sale('AUTO-1', 30000);
+      hour(11, 45); await runDayReports(env.ctx);
+      expect(msgs()).toHaveLength(0);
+      hour(12); await runDayReports(env.ctx); await runDayReports(env.ctx);
+      hour(12, 15); await runDayReports(env.ctx);
+      expect(msgs()).toHaveLength(1);
+      expect(msgs()[0]).toMatchObject({ type: 'report', url: '/', title: 'Lucro até agora: R$ 200,00 🚀', body: 'ROI 3,00 • 1 venda • Faturou R$ 300,00 • Gastou R$ 100,00' });
+      // o gasto subiu depois: o aviso da noite busca o número novo, não o guardado
+      spend = '450.00';
+      await env.db.query(`UPDATE meta_insights_cache SET fetched_at = now() - interval '1 hour'`);
+      hour(22); await runDayReports(env.ctx);
+      expect(msgs()).toHaveLength(2);
+      expect(msgs()[1].title).toBe('Hoje fechou com prejuízo de R$ 150,00');
+      expect(msgs()[1].body).toContain('ROI 0,67');
+      hour(22, 30); await runDayReports(env.ctx);
+      expect(msgs()).toHaveLength(2);
+    });
+
+    it('Meta fora do ar: espera; às 22h30 envia sem inventar lucro', async () => {
+      spend = null;
+      const { msgs, sale } = await metaAccount();
+      await sale('AUTO-2', 5000);
+      hour(22); await runDayReports(env.ctx);
+      expect(msgs()).toHaveLength(0);
+      hour(22, 30); await runDayReports(env.ctx);
+      expect(msgs()).toHaveLength(1);
+      expect(msgs()[0].title).toBe('Hoje você faturou R$ 50,00 🎉');
+      expect(msgs()[0].body).toContain('a Meta não informou o gasto');
+    });
+
+    it('desligado ou dia parado: não envia; só admin altera', async () => {
+      spend = '0';
+      const { acc, msgs, sale } = await metaAccount();
+      hour(12); await runDayReports(env.ctx);
+      expect(msgs()).toHaveLength(0);
+      await sale('AUTO-3', 5000);
+      expect((await acc.client.put('/v1/push/auto', { night: false })).data).toEqual({ midday: true, night: false, lowBalance: true, lowBalanceAt: 50 });
+      hour(22); await runDayReports(env.ctx);
+      expect(msgs()).toHaveLength(0);
+      expect((await acc.client.put('/v1/push/auto', { lowBalanceAt: 0 })).status).toBe(400);
+      await env.db.query(`UPDATE memberships SET role = 'viewer' WHERE org_id = $1`, [acc.orgId]);
+      expect((await acc.client.put('/v1/push/auto', { night: true })).status).toBe(403);
+    });
+
+    it('saldo acabando: avisa uma vez, de novo só se zerar ou depois de recarregar', async () => {
+      const { acc, msgs } = await metaAccount();
+      const check = async (v: string) => { balance = v; await env.db.query('DELETE FROM meta_insights_cache'); await runBalanceCheck(env.ctx); return msgs().length; };
+      const open = async () => (await env.db.query(`SELECT title FROM alerts WHERE org_id = $1 AND kind = 'ad_balance_low' AND resolved_at IS NULL`, [acc.orgId])).rowCount;
+      expect(await check('80,00')).toBe(0);
+      expect(await check('49,90')).toBe(1);
+      expect(msgs()[0]).toMatchObject({ type: 'alert', url: '/campanhas', title: 'Saldo dos anúncios acabando: R$ 49,90 ⚠️' });
+      expect(msgs()[0].body).toContain('Loja Secreta');
+      expect(await open()).toBe(1);
+      expect(await check('30,00')).toBe(1);
+      expect(await check('0,00')).toBe(2);
+      expect(msgs()[1].title).toBe('O saldo dos anúncios acabou');
+      expect(await check('200,00')).toBe(2);
+      expect(await open()).toBe(0);
+      await acc.client.patch('/v1/auth/preferences', { hideNames: true });
+      expect(await check('50,00')).toBe(3);
+      expect(msgs()[2].body).not.toContain('Loja Secreta');
+      await acc.client.put('/v1/push/auto', { lowBalance: false });
+      expect(await open()).toBe(0);
+      expect(await check('10,00')).toBe(3);
+    });
   });
 });

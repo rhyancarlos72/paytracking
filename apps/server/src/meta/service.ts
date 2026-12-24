@@ -153,12 +153,12 @@ export interface DailySpend extends MetricRow {
 }
 
 /** Gasto/métricas diárias da conta selecionada (moeda da conta). null = sem conexão. */
-export async function accountDaily(ctx: Ctx, orgId: string, since: string, until: string): Promise<{ currency: string; days: DailySpend[] } | null> {
+export async function accountDaily(ctx: Ctx, orgId: string, since: string, until: string, fresh = false): Promise<{ currency: string; days: DailySpend[] } | null> {
   const conn = await getConnection(ctx, orgId);
   if (!conn || !conn.accountId || conn.status !== 'active') return null;
   try {
     const rows = await cached(ctx, orgId, `daily:${conn.accountId}:${since}:${until}`, ttlFor(until), () =>
-      conn.client.accountInsightsDaily(conn.accountId!, since, until));
+      conn.client.accountInsightsDaily(conn.accountId!, since, until), fresh);
     const days = rows.map((r: any) => ({ ...metricsFromInsight(r), date: String(r.date_start) }));
     return { currency: days[0]?.currency ?? conn.accountCurrency ?? 'BRL', days };
   } catch (e) {
