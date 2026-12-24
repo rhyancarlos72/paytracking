@@ -97458,6 +97458,19 @@ var MetaClient = class {
   adAccounts() {
     return this.getAll("/me/adaccounts", { fields: "account_id,name,account_status,currency,timezone_name", limit: "200" });
   }
+  /** Contas com os dados de saldo. Sem permissão para ler a cobrança, volta à lista simples (sem saldo). */
+  async adAccountsWithFunds() {
+    try {
+      return await this.getAll("/me/adaccounts", {
+        fields: "account_id,name,account_status,currency,timezone_name,is_prepay_account,balance,spend_cap,amount_spent,funding_source_details{type,display_string}",
+        limit: "200",
+        locale: "pt_BR"
+      });
+    } catch (e) {
+      if (e instanceof MetaApiError && !e.isTokenError && !e.isRateLimit && e.httpStatus !== 0) return this.adAccounts();
+      throw e;
+    }
+  }
   /** Insights diários da conta (inclui campanhas excluídas/arquivadas — bate com o Gerenciador). */
   accountInsightsDaily(accountId, since, until) {
     return this.getAll(`/${accountId}/insights`, {
@@ -98130,6 +98143,24 @@ async function entities(ctx, orgId, level, since, until, campaignIds = [], adset
   }
 }
 var metaMoneyToMinor = (v, currency) => parseAmount(v, currency, "major") ?? 0n;
+var adAccounts = (ctx, orgId, conn) => cached3(ctx, orgId, "accounts", 0, () => conn.client.adAccountsWithFunds(), true);
+function accountFunds(x) {
+  if (x?.balance === void 0 && x?.spend_cap === void 0 && !x?.funding_source_details) return null;
+  const currency = String(x.currency ?? "BRL");
+  const text = String(x.funding_source_details?.display_string ?? "");
+  const stored = Number(x.funding_source_details?.type) === 20;
+  const prepaid = x.is_prepay_account === true || stored;
+  const minor = (v) => parseAmount(v, currency, "minor");
+  const found = prepaid && !text.includes("*") && (stored || /saldo|balance|fundos|funds/i.test(text)) ? /\d[\d.,\s\u00a0]*/.exec(text)?.[0].replace(/[\s\u00a0]/g, "").replace(/[.,]$/, "") : void 0;
+  const cap = minor(x.spend_cap) ?? 0n;
+  const left = cap - (minor(x.amount_spent) ?? 0n);
+  return {
+    prepaid,
+    balanceMinor: found ? parseAmount(found, currency, "major")?.toString() ?? null : null,
+    capLeftMinor: cap > 0n ? (left > 0n ? left : 0n).toString() : null,
+    owedMinor: prepaid ? null : minor(x.balance)?.toString() ?? null
+  };
+}
 async function invalidateCache(ctx, orgId) {
   await ctx.db.query("DELETE FROM meta_insights_cache WHERE org_id = $1", [orgId]);
 }
@@ -98227,10 +98258,10 @@ function metaRoutes(app, ctx) {
     const conn = await getConnection(ctx, a.org.id);
     if (!conn) return { accounts: [], selected: null };
     try {
-      const accounts = await conn.client.adAccounts();
+      const accounts = await adAccounts(ctx, a.org.id, conn);
       return {
         selected: conn.accountId,
-        accounts: accounts.map((x) => ({ id: normalizeAccountId(String(x.account_id)), name: x.name, currency: x.currency, status: x.account_status, timezone: x.timezone_name }))
+        accounts: accounts.map((x) => ({ id: normalizeAccountId(String(x.account_id)), name: x.name, currency: x.currency, status: x.account_status, timezone: x.timezone_name, funds: accountFunds(x) }))
       };
     } catch (e) {
       return handleMetaError(ctx, a.org.id, e).catch(metaError);
