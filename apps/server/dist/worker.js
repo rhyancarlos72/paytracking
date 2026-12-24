@@ -49169,7 +49169,10 @@ async function cached2(ctx2, orgId, key, ttlSec, load, fresh = false) {
     let p = inflight.get(k);
     if (!p) {
       p = (async () => {
+        const t0 = Date.now();
         const data = overlay(orgId, key, await load(), true);
+        const ms = Date.now() - t0;
+        if (ms > 3e3) ctx2.log.info({ ms, tipo: key.split(":")[0], itens: Array.isArray(data) ? data.length : null }, "Meta demorou a responder");
         await ctx2.db.query(
           `INSERT INTO meta_insights_cache(org_id, cache_key, data) VALUES ($1, $2, $3)
            ON CONFLICT (org_id, cache_key) DO UPDATE SET data = EXCLUDED.data, fetched_at = now()`,
@@ -49201,6 +49204,34 @@ async function accountDaily(ctx2, orgId, since, until, fresh = false) {
     return handleMetaError(ctx2, orgId, e);
   }
 }
+async function entities(ctx2, orgId, level, since, until, campaignIds = [], adsetIds = [], fresh = false) {
+  const conn = await getConnection(ctx2, orgId);
+  if (!conn || !conn.accountId || conn.status !== "active") return null;
+  try {
+    const key = `${level}:${conn.accountId}:${since}:${until}:${campaignIds.join(",")}${adsetIds.length ? `:${adsetIds.join(",")}` : ""}`;
+    const raw = await cached2(ctx2, orgId, key, Math.min(ttlFor(until), 120), () => level === "campaign" ? conn.client.campaigns(conn.accountId, since, until) : level === "adset" ? conn.client.adsets(conn.accountId, since, until, campaignIds) : conn.client.ads(conn.accountId, since, until, campaignIds, adsetIds), fresh);
+    const age = await ctx2.db.query("SELECT EXTRACT(EPOCH FROM (now() - fetched_at))::int AS age FROM meta_insights_cache WHERE org_id = $1 AND cache_key = $2", [orgId, key]);
+    const currency = conn.accountCurrency ?? "BRL";
+    const rows = raw.map((c) => ({
+      ...metricsFromInsight(c.insights?.data?.[0]),
+      currency,
+      id: String(c.id),
+      name: String(c.name ?? ""),
+      status: String(c.status ?? ""),
+      effectiveStatus: String(c.effective_status ?? c.status ?? ""),
+      objective: c.objective,
+      campaignId: c.campaign_id,
+      campaignName: c.campaign?.name,
+      adsetId: c.adset_id != null ? String(c.adset_id) : void 0,
+      adsetName: c.adset?.name,
+      dailyBudgetMinor: c.daily_budget != null ? String(c.daily_budget) : null,
+      lifetimeBudgetMinor: c.lifetime_budget != null ? String(c.lifetime_budget) : null
+    }));
+    return { currency, rows, ageSec: Number(age.rows[0]?.age ?? 0) };
+  } catch (e) {
+    return handleMetaError(ctx2, orgId, e);
+  }
+}
 var metaMoneyToMinor = (v, currency) => parseAmount(v, currency, "major") ?? 0n;
 var adAccounts = (ctx2, orgId, conn) => cached2(ctx2, orgId, "accounts", 0, () => conn.client.adAccountsWithFunds(), true);
 function accountFunds(x) {
@@ -49219,6 +49250,31 @@ function accountFunds(x) {
     capLeftMinor: cap > 0n ? (left > 0n ? left : 0n).toString() : null,
     owedMinor: prepaid ? null : minor(x.balance)?.toString() ?? null
   };
+}
+
+// src/meta/warm.ts
+async function warmCampaigns(ctx2) {
+  const now = ctx2.now();
+  const r = await ctx2.db.query(
+    `SELECT o.id, o.timezone, o.plan_status, o.plan_expires_at
+       FROM organizations o JOIN meta_connections c ON c.org_id = o.id
+      WHERE c.status = 'active' AND c.selected_ad_account_id IS NOT NULL
+        AND EXISTS (SELECT 1 FROM memberships m JOIN users u ON u.id = m.user_id
+                     WHERE m.org_id = o.id AND u.last_active_at > $1::timestamptz - interval '3 days')`,
+    [now]
+  );
+  let n = 0;
+  for (const o of r.rows) {
+    if (planState(o, now).blocked) continue;
+    const w2 = reportWindow("today", o.timezone, { now });
+    try {
+      await Promise.all([entities(ctx2, o.id, "campaign", w2.since, w2.until, [], [], true), entities(ctx2, o.id, "adset", w2.since, w2.until, [], [], true)]);
+      n++;
+    } catch (e) {
+      ctx2.log.warn({ err: String(e).slice(0, 200), orgId: o.id }, "campanhas de hoje n\xE3o preparadas");
+    }
+  }
+  return n;
 }
 
 // src/reports/dashboard.ts
@@ -49605,6 +49661,7 @@ function startAutoNotices(ctx2) {
       });
       if (b) ctx2.log.info({ n: b }, "avisos de saldo baixo");
     }
+    await warmCampaigns(ctx2).catch((e) => ctx2.log.warn({ err: String(e) }, "preparo das campanhas falhou"));
   };
   const schedule = (ms) => {
     timer = setTimeout(() => {

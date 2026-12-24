@@ -94661,7 +94661,10 @@ async function cached2(ctx, orgId, key, ttlSec, load, fresh = false) {
     let p = inflight.get(k);
     if (!p) {
       p = (async () => {
+        const t0 = Date.now();
         const data = overlay(orgId, key, await load(), true);
+        const ms = Date.now() - t0;
+        if (ms > 3e3) ctx.log.info({ ms, tipo: key.split(":")[0], itens: Array.isArray(data) ? data.length : null }, "Meta demorou a responder");
         await ctx.db.query(
           `INSERT INTO meta_insights_cache(org_id, cache_key, data) VALUES ($1, $2, $3)
            ON CONFLICT (org_id, cache_key) DO UPDATE SET data = EXCLUDED.data, fetched_at = now()`,
@@ -94699,6 +94702,7 @@ async function entities(ctx, orgId, level, since, until, campaignIds = [], adset
   try {
     const key = `${level}:${conn.accountId}:${since}:${until}:${campaignIds.join(",")}${adsetIds.length ? `:${adsetIds.join(",")}` : ""}`;
     const raw = await cached2(ctx, orgId, key, Math.min(ttlFor(until), 120), () => level === "campaign" ? conn.client.campaigns(conn.accountId, since, until) : level === "adset" ? conn.client.adsets(conn.accountId, since, until, campaignIds) : conn.client.ads(conn.accountId, since, until, campaignIds, adsetIds), fresh);
+    const age = await ctx.db.query("SELECT EXTRACT(EPOCH FROM (now() - fetched_at))::int AS age FROM meta_insights_cache WHERE org_id = $1 AND cache_key = $2", [orgId, key]);
     const currency = conn.accountCurrency ?? "BRL";
     const rows = raw.map((c) => ({
       ...metricsFromInsight(c.insights?.data?.[0]),
@@ -94715,7 +94719,7 @@ async function entities(ctx, orgId, level, since, until, campaignIds = [], adset
       dailyBudgetMinor: c.daily_budget != null ? String(c.daily_budget) : null,
       lifetimeBudgetMinor: c.lifetime_budget != null ? String(c.lifetime_budget) : null
     }));
-    return { currency, rows };
+    return { currency, rows, ageSec: Number(age.rows[0]?.age ?? 0) };
   } catch (e) {
     return handleMetaError(ctx, orgId, e);
   }
@@ -94741,6 +94745,31 @@ function accountFunds(x) {
 }
 async function invalidateCache(ctx, orgId) {
   await ctx.db.query("DELETE FROM meta_insights_cache WHERE org_id = $1", [orgId]);
+}
+
+// src/meta/warm.ts
+async function warmCampaigns(ctx) {
+  const now = ctx.now();
+  const r = await ctx.db.query(
+    `SELECT o.id, o.timezone, o.plan_status, o.plan_expires_at
+       FROM organizations o JOIN meta_connections c ON c.org_id = o.id
+      WHERE c.status = 'active' AND c.selected_ad_account_id IS NOT NULL
+        AND EXISTS (SELECT 1 FROM memberships m JOIN users u ON u.id = m.user_id
+                     WHERE m.org_id = o.id AND u.last_active_at > $1::timestamptz - interval '3 days')`,
+    [now]
+  );
+  let n = 0;
+  for (const o of r.rows) {
+    if (planState(o, now).blocked) continue;
+    const w = reportWindow("today", o.timezone, { now });
+    try {
+      await Promise.all([entities(ctx, o.id, "campaign", w.since, w.until, [], [], true), entities(ctx, o.id, "adset", w.since, w.until, [], [], true)]);
+      n++;
+    } catch (e) {
+      ctx.log.warn({ err: String(e).slice(0, 200), orgId: o.id }, "campanhas de hoje n\xE3o preparadas");
+    }
+  }
+  return n;
 }
 
 // src/fx/service.ts
@@ -95441,6 +95470,7 @@ function startAutoNotices(ctx) {
       });
       if (b) ctx.log.info({ n: b }, "avisos de saldo baixo");
     }
+    await warmCampaigns(ctx).catch((e) => ctx.log.warn({ err: String(e) }, "preparo das campanhas falhou"));
   };
   const schedule = (ms) => {
     timer = setTimeout(() => {
@@ -98963,6 +98993,7 @@ function metaRoutes(app, ctx) {
 async function campaignReport(ctx, org, level, w, campaignIds = [], adsetIds = [], fresh = false) {
   const q = { level };
   let data;
+  const adsetsReq = level === "campaign" ? entities(ctx, org.id, "adset", w.since, w.until).catch(() => null) : null;
   try {
     data = await entities(ctx, org.id, q.level, w.since, w.until, campaignIds, adsetIds, fresh);
   } catch (e) {
@@ -98972,7 +99003,7 @@ async function campaignReport(ctx, org, level, w, campaignIds = [], adsetIds = [
   const rep = org.reporting_currency;
   let adsetMap = /* @__PURE__ */ new Map();
   if (q.level === "campaign") {
-    const adsets = await entities(ctx, org.id, "adset", w.since, w.until).catch(() => null);
+    const adsets = await adsetsReq;
     const byName = /* @__PURE__ */ new Map();
     for (const a of adsets?.rows ?? []) {
       adsetMap.set(`id:${a.id}`, a.campaignId ?? "");
@@ -99034,6 +99065,7 @@ async function campaignReport(ctx, org, level, w, campaignIds = [], adsetIds = [
   const metaConvertible = fx.quote(data.currency, rep, fxDate) !== null;
   return jsonSafe({
     connected: true,
+    ageSec: data.ageSec,
     window: { since: w.since, until: w.until },
     accountCurrency: data.currency,
     reportingCurrency: rep,

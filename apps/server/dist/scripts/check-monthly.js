@@ -39014,7 +39014,10 @@ async function cached2(ctx2, orgId, key, ttlSec, load, fresh = false) {
     let p = inflight.get(k);
     if (!p) {
       p = (async () => {
+        const t0 = Date.now();
         const data = overlay(orgId, key, await load(), true);
+        const ms = Date.now() - t0;
+        if (ms > 3e3) ctx2.log.info({ ms, tipo: key.split(":")[0], itens: Array.isArray(data) ? data.length : null }, "Meta demorou a responder");
         await ctx2.db.query(
           `INSERT INTO meta_insights_cache(org_id, cache_key, data) VALUES ($1, $2, $3)
            ON CONFLICT (org_id, cache_key) DO UPDATE SET data = EXCLUDED.data, fetched_at = now()`,
