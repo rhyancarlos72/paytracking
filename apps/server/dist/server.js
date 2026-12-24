@@ -93428,437 +93428,7 @@ function jsonSafe(v) {
 }
 
 // src/auth/two-factor.ts
-import { createHmac as createHmac2, hkdfSync, randomBytes as randomBytes3 } from "node:crypto";
-
-// src/notifications/push.ts
-var import_web_push2 = __toESM(require_src2(), 1);
-
-// src/notifications/vapid.ts
-var import_web_push = __toESM(require_src2(), 1);
-var cached2 = null;
-async function getVapidKeys(ctx) {
-  const subject = ctx.config.VAPID_SUBJECT;
-  if (ctx.config.VAPID_PUBLIC_KEY && ctx.config.VAPID_PRIVATE_KEY) {
-    return { publicKey: ctx.config.VAPID_PUBLIC_KEY, privateKey: ctx.config.VAPID_PRIVATE_KEY, subject, source: "env" };
-  }
-  if (cached2 && cached2.db === ctx.db) return cached2.keys;
-  const read = async () => {
-    const r = await ctx.db.query(`SELECT key, value FROM app_settings WHERE key IN ('vapid_public', 'vapid_private_enc')`);
-    const m = new Map(r.rows.map((x) => [x.key, x.value]));
-    const pub = m.get("vapid_public");
-    const priv = m.get("vapid_private_enc");
-    return pub && priv ? { publicKey: pub, privateKey: ctx.box.decrypt(priv) } : null;
-  };
-  let found = await read();
-  if (!found) {
-    const k = import_web_push.default.generateVAPIDKeys();
-    await ctx.db.query(
-      `INSERT INTO app_settings(key, value) VALUES ('vapid_public', $1), ('vapid_private_enc', $2) ON CONFLICT (key) DO NOTHING`,
-      [k.publicKey, ctx.box.encrypt(k.privateKey)]
-    );
-    found = await read();
-    if (!found) throw new Error("N\xE3o foi poss\xEDvel guardar as chaves do Web Push");
-    ctx.log.info({}, "chaves VAPID do Web Push geradas e guardadas no banco");
-  }
-  const keys = { ...found, subject, source: "database" };
-  cached2 = { db: ctx.db, keys };
-  return keys;
-}
-
-// src/notifications/push.ts
-async function deliver(ctx, subs, payload) {
-  const vapid = await getVapidKeys(ctx);
-  const body = JSON.stringify({ type: payload.kind ?? "sale", title: payload.title, body: payload.body, url: payload.url ?? "/", tag: payload.tag, ts: Date.now() });
-  let sent = 0, failed = 0, removed = 0;
-  await Promise.all(subs.map(async (s) => {
-    try {
-      const req = import_web_push2.default.generateRequestDetails(
-        { endpoint: s.endpoint, keys: { p256dh: s.p256dh, auth: s.auth } },
-        body,
-        // urgência alta: o Android entrega na hora mesmo com a tela apagada (economia de bateria)
-        { TTL: 6 * 3600, urgency: "high", topic: void 0, vapidDetails: { subject: vapid.subject, publicKey: vapid.publicKey, privateKey: vapid.privateKey } }
-      );
-      const res = await ctx.fetch(req.endpoint, {
-        method: req.method,
-        headers: req.headers,
-        body: req.body,
-        signal: AbortSignal.timeout(1e4)
-      });
-      if (res.status === 404 || res.status === 410) {
-        await ctx.db.query("DELETE FROM push_subscriptions WHERE id = $1", [s.id]);
-        removed++;
-      } else if (res.ok) {
-        sent++;
-        await ctx.db.query("UPDATE push_subscriptions SET last_success_at = now() WHERE id = $1", [s.id]).catch(() => void 0);
-      } else {
-        failed++;
-        ctx.log.warn({ status: res.status, host: new URL(s.endpoint).host }, "push recusado pelo servi\xE7o de notifica\xE7\xF5es");
-      }
-    } catch (e) {
-      failed++;
-      ctx.log.warn({ err: String(e) }, "push falhou");
-    }
-  }));
-  return { sent, failed, removed, configured: true };
-}
-async function sendPushToOrg(ctx, orgId, payload, privatePayload) {
-  const subs = await ctx.db.query(
-    `SELECT ps.id, ps.endpoint, ps.p256dh, ps.auth, COALESCE(u.hide_names, false) AS hide_names
-       FROM push_subscriptions ps LEFT JOIN users u ON u.id = ps.user_id WHERE ps.org_id = $1`,
-    [orgId]
-  );
-  if (!privatePayload) return deliver(ctx, subs.rows, payload);
-  const [open2, hidden] = [subs.rows.filter((s) => !s.hide_names), subs.rows.filter((s) => s.hide_names)];
-  const [a, b] = await Promise.all([deliver(ctx, open2, payload), deliver(ctx, hidden, privatePayload)]);
-  return { sent: a.sent + b.sent, removed: a.removed + b.removed, failed: a.failed + b.failed, configured: a.configured && b.configured };
-}
-async function sendPushToUser(ctx, userId, orgId, payload) {
-  const subs = await ctx.db.query("SELECT id, endpoint, p256dh, auth FROM push_subscriptions WHERE user_id = $1 AND org_id = $2", [userId, orgId]);
-  return deliver(ctx, subs.rows, payload);
-}
-
-// src/notifications/style.ts
-var DEFAULT_SALE_TITLE = "Venda aprovada! \u{1F525}";
-async function getNotifyStyle(ctx, orgId) {
-  try {
-    const r = await ctx.db.query(
-      "SELECT notify_title, notify_label FROM organizations WHERE id = $1",
-      [orgId]
-    );
-    return { title: r.rows[0]?.notify_title || null, label: r.rows[0]?.notify_label || null };
-  } catch (e) {
-    if (e.code === "42703") return { title: null, label: null };
-    throw e;
-  }
-}
-function saleTexts(style, amount2, pixelName, provider) {
-  const title2 = style.title ?? DEFAULT_SALE_TITLE;
-  return {
-    title: title2,
-    body: `${amount2} \u2022 ${style.label ?? pixelName ?? provider}`,
-    privateBody: `${amount2} \u2022 ${style.label ?? provider}`
-  };
-}
-
-// src/notifications/routes.ts
-function deviceName(ua) {
-  const os3 = /iPhone/.test(ua) ? "iPhone" : /iPad/.test(ua) ? "iPad" : /Android/.test(ua) ? "Android" : /Windows/.test(ua) ? "Windows" : /Mac OS X|Macintosh/.test(ua) ? "Mac" : /Linux/.test(ua) ? "Linux" : "Dispositivo";
-  const browser = /EdgA?\//.test(ua) ? "Edge" : /SamsungBrowser/.test(ua) ? "Samsung Internet" : /OPR\//.test(ua) ? "Opera" : /Firefox|FxiOS/.test(ua) ? "Firefox" : /CriOS|Chrome\//.test(ua) ? "Chrome" : /Safari\//.test(ua) ? "Safari" : "navegador";
-  return `${os3} \xB7 ${browser}`;
-}
-function pushRoutes(app, ctx) {
-  app.get("/v1/push/config", async (req) => {
-    const a = auth(req);
-    const keys = await getVapidKeys(ctx);
-    const n = await ctx.db.query("SELECT count(*)::int AS n FROM push_subscriptions WHERE user_id = $1 AND org_id = $2", [a.user.id, a.org.id]);
-    return { vapidPublicKey: keys.publicKey, configured: true, subscriptions: n.rows[0]?.n ?? 0 };
-  });
-  app.get("/v1/push/devices", async (req) => {
-    const a = auth(req);
-    const r = await ctx.db.query(
-      `SELECT id, endpoint, user_agent, created_at, last_success_at FROM push_subscriptions
-        WHERE user_id = $1 AND org_id = $2 ORDER BY created_at DESC`,
-      [a.user.id, a.org.id]
-    );
-    return {
-      devices: r.rows.map((d) => ({
-        id: d.id,
-        name: deviceName(String(d.user_agent ?? "")),
-        createdAt: d.created_at,
-        lastSuccessAt: d.last_success_at,
-        // o painel compara com a inscrição deste navegador para mostrar "este dispositivo"
-        endpointHash: Buffer.from(String(d.endpoint)).toString("base64url").slice(-24)
-      }))
-    };
-  });
-  app.post("/v1/push/subscriptions", async (req) => {
-    const a = requireRole(req, "viewer");
-    const b = parse5(external_exports.object({
-      endpoint: external_exports.string().url().max(800).refine((u) => u.startsWith("https://"), "endpoint de push precisa ser https"),
-      keys: external_exports.object({ p256dh: external_exports.string().min(10).max(255), auth: external_exports.string().min(8).max(255) })
-    }), req.body);
-    await ctx.db.query(
-      `INSERT INTO push_subscriptions(user_id, org_id, endpoint, p256dh, auth, user_agent) VALUES ($1,$2,$3,$4,$5,$6)
-       ON CONFLICT (endpoint) DO UPDATE SET user_id = EXCLUDED.user_id, org_id = EXCLUDED.org_id, p256dh = EXCLUDED.p256dh,
-         auth = EXCLUDED.auth, user_agent = EXCLUDED.user_agent`,
-      [a.user.id, a.org.id, b.endpoint, b.keys.p256dh, b.keys.auth, String(req.headers["user-agent"] ?? "").slice(0, 255)]
-    );
-    return { ok: true };
-  });
-  app.post("/v1/push/unsubscribe", async (req) => {
-    const a = auth(req);
-    const { endpoint } = parse5(external_exports.object({ endpoint: external_exports.string().url().max(800) }), req.body);
-    await ctx.db.query("DELETE FROM push_subscriptions WHERE endpoint = $1 AND user_id = $2", [endpoint, a.user.id]);
-    return { ok: true };
-  });
-  app.delete("/v1/push/devices/:id", async (req) => {
-    const a = auth(req);
-    const { id } = parse5(external_exports.object({ id: external_exports.string().uuid() }), req.params);
-    const r = await ctx.db.query("DELETE FROM push_subscriptions WHERE id = $1 AND user_id = $2", [id, a.user.id]);
-    return { ok: (r.rowCount ?? 0) > 0 };
-  });
-  app.post("/v1/push/test", async (req) => {
-    const a = requireRole(req, "viewer");
-    const t = saleTexts(await getNotifyStyle(ctx, a.org.id), "R$ 197,00", "teste", "teste");
-    return sendPushToUser(ctx, a.user.id, a.org.id, {
-      kind: "test",
-      title: `${t.title} (teste)`,
-      body: t.body,
-      url: "/",
-      tag: `test-${Date.now()}`
-    });
-  });
-  app.get("/v1/push/style", async (req) => {
-    const a = auth(req);
-    return getNotifyStyle(ctx, a.org.id);
-  });
-  app.put("/v1/push/style", async (req) => {
-    const a = requireRole(req, "admin");
-    const body = parse5(external_exports.object({
-      title: external_exports.string().trim().max(60).nullable().optional(),
-      label: external_exports.string().trim().max(60).nullable().optional()
-    }), req.body);
-    await ctx.db.query(
-      "UPDATE organizations SET notify_title = $2, notify_label = $3, updated_at = now() WHERE id = $1",
-      [a.org.id, body.title || null, body.label || null]
-    );
-    return getNotifyStyle(ctx, a.org.id);
-  });
-}
-
-// src/auth/totp.ts
-import { createHmac, randomBytes as randomBytes2, timingSafeEqual } from "node:crypto";
-var ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
-var STEP = 30;
-function base32Encode(buf) {
-  let bits = 0, value = 0, out = "";
-  for (const byte of buf) {
-    value = value << 8 | byte;
-    bits += 8;
-    while (bits >= 5) {
-      out += ALPHABET[value >>> bits - 5 & 31];
-      bits -= 5;
-    }
-  }
-  if (bits > 0) out += ALPHABET[value << 5 - bits & 31];
-  return out;
-}
-function base32Decode(s) {
-  const clean2 = s.toUpperCase().replace(/[\s=-]/g, "");
-  let bits = 0, value = 0;
-  const out = [];
-  for (const ch of clean2) {
-    const idx = ALPHABET.indexOf(ch);
-    if (idx < 0) throw new Error("segredo base32 inv\xE1lido");
-    value = value << 5 | idx;
-    bits += 5;
-    if (bits >= 8) {
-      out.push(value >>> bits - 8 & 255);
-      bits -= 8;
-    }
-  }
-  return Buffer.from(out);
-}
-var generateSecret = () => base32Encode(randomBytes2(20));
-function hotp(secret, counter) {
-  const msg2 = Buffer.alloc(8);
-  msg2.writeBigUInt64BE(BigInt(counter));
-  const h = createHmac("sha1", base32Decode(secret)).update(msg2).digest();
-  const off = h[h.length - 1] & 15;
-  const bin = (h[off] & 127) << 24 | h[off + 1] << 16 | h[off + 2] << 8 | h[off + 3];
-  return String(bin % 1e6).padStart(6, "0");
-}
-var counterAt = (now) => Math.floor(now.getTime() / 1e3 / STEP);
-function verifyTotp(secret, code2, now, lastCounter) {
-  const c = code2.replace(/\s/g, "");
-  if (!/^\d{6}$/.test(c)) return null;
-  const cur = counterAt(now);
-  for (const counter of [cur - 1, cur, cur + 1]) {
-    if (lastCounter !== null && counter <= lastCounter) continue;
-    const expected = hotp(secret, counter);
-    if (timingSafeEqual(Buffer.from(expected), Buffer.from(c))) return counter;
-  }
-  return null;
-}
-function otpauthUrl(secret, account, issuer = "PayTracking") {
-  const label = encodeURIComponent(`${issuer}:${account}`);
-  return `otpauth://totp/${label}?secret=${secret}&issuer=${encodeURIComponent(issuer)}&algorithm=SHA1&digits=6&period=${STEP}`;
-}
-function generateRecoveryCodes(n = 10) {
-  return Array.from({ length: n }, () => {
-    const s = base32Encode(randomBytes2(5)).toLowerCase().slice(0, 8);
-    return `${s.slice(0, 4)}-${s.slice(4)}`;
-  });
-}
-var normalizeRecoveryCode = (code2) => code2.toLowerCase().replace(/[^a-z2-7]/g, "");
-
-// src/auth/two-factor.ts
-var CHALLENGE_TTL_MS = 5 * 6e4;
-var code = external_exports.string().trim().regex(/^\d{3}\s?\d{3}$/, "C\xF3digo de 6 d\xEDgitos inv\xE1lido.");
-async function loadUser(ctx, userId) {
-  const r = await ctx.db.query(
-    `SELECT email, totp_secret_enc, totp_pending_enc, totp_enabled_at, totp_last_counter::text, totp_recovery_hashes
-       FROM users WHERE id = $1`,
-    [userId]
-  );
-  if (!r.rows[0]) throw unauthorized();
-  return r.rows[0];
-}
-async function checkTotp(ctx, userId, row, input2) {
-  if (!row.totp_secret_enc) return false;
-  const last = row.totp_last_counter === null ? null : Number(row.totp_last_counter);
-  const counter = verifyTotp(ctx.box.decrypt(row.totp_secret_enc), input2, ctx.now(), last);
-  if (counter === null) return false;
-  const u = await ctx.db.query(
-    "UPDATE users SET totp_last_counter = $2 WHERE id = $1 AND (totp_last_counter IS NULL OR totp_last_counter < $2)",
-    [userId, counter]
-  );
-  return (u.rowCount ?? 0) > 0;
-}
-var recoveryKey = null;
-function recoveryHash(ctx, userId, code2) {
-  if (recoveryKey?.src !== ctx.config.ENCRYPTION_KEY) {
-    recoveryKey = { src: ctx.config.ENCRYPTION_KEY, key: Buffer.from(hkdfSync("sha256", Buffer.from(ctx.config.ENCRYPTION_KEY, "base64"), Buffer.alloc(0), "pt-2fa-recovery-v1", 32)) };
-  }
-  return createHmac2("sha256", recoveryKey.key).update(`${userId}:${normalizeRecoveryCode(code2)}`).digest("hex");
-}
-async function useRecoveryCode(ctx, userId, input2) {
-  const norm = normalizeRecoveryCode(input2);
-  if (norm.length !== 8) return false;
-  const u = await ctx.db.query(
-    `UPDATE users SET totp_recovery_hashes = array_remove(array_remove(totp_recovery_hashes, $2), $3)
-      WHERE id = $1 AND ($2 = ANY(totp_recovery_hashes) OR $3 = ANY(totp_recovery_hashes))`,
-    [userId, recoveryHash(ctx, userId, norm), sha256Hex(norm)]
-  );
-  return (u.rowCount ?? 0) > 0;
-}
-var hashCodes = (ctx, userId, codes) => codes.map((c) => recoveryHash(ctx, userId, c));
-function issueChallenge(ctx, userId) {
-  return ctx.box.encrypt(JSON.stringify({ t: "2fa", uid: userId, exp: ctx.now().getTime() + CHALLENGE_TTL_MS, n: randomBytes3(8).toString("hex") }));
-}
-function readChallenge(ctx, challenge) {
-  try {
-    const c = JSON.parse(ctx.box.decrypt(challenge));
-    if (c.t === "2fa" && typeof c.uid === "string" && typeof c.exp === "number" && c.exp > ctx.now().getTime()) return c.uid;
-  } catch {
-  }
-  throw badRequest("A verifica\xE7\xE3o expirou. Entre com e-mail e senha de novo.");
-}
-async function hasTwoFactor(ctx, userId) {
-  const r = await ctx.db.query("SELECT 1 FROM users WHERE id = $1 AND totp_enabled_at IS NOT NULL", [userId]);
-  return !!r.rowCount;
-}
-async function securityAlert(ctx, req, to, what) {
-  const when = ctx.now().toLocaleString("pt-BR", { timeZone: "America/Sao_Paulo" });
-  const device = deviceName(String(req.headers["user-agent"] ?? ""));
-  await ctx.mailer.send({
-    to,
-    subject: `Alerta de seguran\xE7a: ${what} \u2014 PayTracking`,
-    text: `${what} na sua conta PayTracking.
-
-Quando: ${when} (hor\xE1rio de Bras\xEDlia)
-IP: ${clientIp(req)}
-Dispositivo: ${device}
-
-Foi voc\xEA? Ent\xE3o est\xE1 tudo certo. Se n\xE3o foi, troque sua senha agora e encerre as outras sess\xF5es em Configura\xE7\xF5es \u2192 Seguran\xE7a: ${ctx.config.APP_URL}/configuracoes?aba=seguranca`
-  }).catch((e) => ctx.log.error({ err: String(e) }, "falha ao enviar alerta de seguran\xE7a"));
-}
-function twoFactorRoutes(app, ctx) {
-  const secure = ctx.config.isProd;
-  app.post("/v1/auth/login/2fa", async (req, reply) => {
-    await hit(ctx.db, `2fa:ip:${clientIp(req)}`, 30, 900);
-    const body = parse5(external_exports.object({
-      challenge: external_exports.string().min(20).max(2e3),
-      code: code.optional(),
-      recoveryCode: external_exports.string().trim().min(8).max(20).optional()
-    }).refine((b) => !!b.code !== !!b.recoveryCode, "Informe o c\xF3digo do app ou um c\xF3digo de recupera\xE7\xE3o."), req.body);
-    const userId = readChallenge(ctx, body.challenge);
-    const bucket = `2fa:user:${userId}`;
-    await hit(ctx.db, bucket, 6, 900);
-    const row = await loadUser(ctx, userId);
-    if (!row.totp_enabled_at) throw badRequest("A verifica\xE7\xE3o expirou. Entre com e-mail e senha de novo.");
-    const ok = body.code ? await checkTotp(ctx, userId, row, body.code) : await useRecoveryCode(ctx, userId, body.recoveryCode);
-    if (!ok) await ctx.db.query(`INSERT INTO audit_log(user_id, action, ip) VALUES ($1, 'auth.2fa_failed', $2)`, [userId, clientIp(req) || null]);
-    if (!ok) throw unauthorized(body.code ? "C\xF3digo incorreto ou j\xE1 usado. Confira o hor\xE1rio do celular e use o c\xF3digo atual." : "C\xF3digo de recupera\xE7\xE3o inv\xE1lido ou j\xE1 usado.");
-    await clear(ctx.db, bucket);
-    const s = await createSession(ctx, userId, { ip: clientIp(req), ua: req.headers["user-agent"] });
-    setSessionCookie(reply, s.token, s.expires, secure);
-    if (body.recoveryCode) {
-      const left = (await loadUser(ctx, userId)).totp_recovery_hashes.length;
-      await ctx.db.query(`INSERT INTO audit_log(user_id, action, metadata, ip) VALUES ($1, 'auth.2fa_recovery_used', $2, $3)`, [userId, { left }, clientIp(req) || null]);
-      await securityAlert(ctx, req, row.email, `Um c\xF3digo de recupera\xE7\xE3o foi usado para entrar (restam ${left})`);
-      return { ok: true, recoveryCodesLeft: left };
-    }
-    return { ok: true };
-  });
-  app.get("/v1/auth/2fa", async (req) => {
-    const a = auth(req);
-    const row = await loadUser(ctx, a.user.id);
-    return { enabled: !!row.totp_enabled_at, enabledAt: row.totp_enabled_at, recoveryCodesLeft: row.totp_recovery_hashes.length };
-  });
-  app.post("/v1/auth/2fa/setup", async (req) => {
-    const a = auth(req);
-    await hit(ctx.db, `2fa-setup:user:${a.user.id}`, 10, 3600);
-    const row = await loadUser(ctx, a.user.id);
-    if (row.totp_enabled_at) throw badRequest("A verifica\xE7\xE3o em duas etapas j\xE1 est\xE1 ativa.");
-    const secret = generateSecret();
-    await ctx.db.query("UPDATE users SET totp_pending_enc = $2 WHERE id = $1", [a.user.id, ctx.box.encrypt(secret)]);
-    return { secret, otpauthUrl: otpauthUrl(secret, row.email) };
-  });
-  app.post("/v1/auth/2fa/enable", async (req) => {
-    const a = auth(req);
-    await hit(ctx.db, `2fa-manage:user:${a.user.id}`, 10, 900);
-    const body = parse5(external_exports.object({ code }), req.body);
-    const row = await loadUser(ctx, a.user.id);
-    if (row.totp_enabled_at) throw badRequest("A verifica\xE7\xE3o em duas etapas j\xE1 est\xE1 ativa.");
-    if (!row.totp_pending_enc) throw badRequest("Comece pela leitura do QR code.");
-    const secret = ctx.box.decrypt(row.totp_pending_enc);
-    const counter = verifyTotp(secret, body.code, ctx.now(), null);
-    if (counter === null) throw badRequest("C\xF3digo incorreto. Confira se o hor\xE1rio do celular est\xE1 autom\xE1tico e tente o c\xF3digo atual.");
-    const codes = generateRecoveryCodes();
-    await ctx.db.query(
-      `UPDATE users SET totp_secret_enc = $2, totp_pending_enc = NULL, totp_enabled_at = now(), totp_last_counter = $3,
-              totp_recovery_hashes = $4 WHERE id = $1`,
-      [a.user.id, row.totp_pending_enc, counter, hashCodes(ctx, a.user.id, codes)]
-    );
-    const revoked = await revokeSessions(ctx, a.user.id, a.sessionId);
-    await ctx.db.query(`INSERT INTO audit_log(org_id, user_id, action) VALUES ($1, $2, 'auth.2fa_enabled')`, [a.org.id, a.user.id]);
-    await securityAlert(ctx, req, row.email, "A verifica\xE7\xE3o em duas etapas foi ativada");
-    return { ok: true, recoveryCodes: codes, revokedSessions: revoked };
-  });
-  app.post("/v1/auth/2fa/disable", async (req) => {
-    const a = auth(req);
-    await hit(ctx.db, `2fa-manage:user:${a.user.id}`, 10, 900);
-    const body = parse5(external_exports.object({ password: external_exports.string().min(1).max(200), code: external_exports.string().trim().min(6).max(20) }), req.body);
-    const pw = await ctx.db.query("SELECT password_hash FROM users WHERE id = $1", [a.user.id]);
-    if (!await verifyPassword(body.password, pw.rows[0]?.password_hash ?? "")) throw badRequest("Senha incorreta.");
-    const row = await loadUser(ctx, a.user.id);
-    if (!row.totp_enabled_at) return { ok: true };
-    const ok = /^\d{3}\s?\d{3}$/.test(body.code) ? await checkTotp(ctx, a.user.id, row, body.code) : await useRecoveryCode(ctx, a.user.id, body.code);
-    if (!ok) throw badRequest("C\xF3digo incorreto ou j\xE1 usado.");
-    await ctx.db.query(
-      `UPDATE users SET totp_secret_enc = NULL, totp_pending_enc = NULL, totp_enabled_at = NULL, totp_last_counter = NULL,
-              totp_recovery_hashes = '{}' WHERE id = $1`,
-      [a.user.id]
-    );
-    const revoked = await revokeSessions(ctx, a.user.id, a.sessionId);
-    await ctx.db.query(`INSERT INTO audit_log(org_id, user_id, action) VALUES ($1, $2, 'auth.2fa_disabled')`, [a.org.id, a.user.id]);
-    await securityAlert(ctx, req, row.email, "A verifica\xE7\xE3o em duas etapas foi desativada");
-    return { ok: true, revokedSessions: revoked };
-  });
-  app.post("/v1/auth/2fa/recovery-codes", async (req) => {
-    const a = auth(req);
-    await hit(ctx.db, `2fa-manage:user:${a.user.id}`, 10, 900);
-    const body = parse5(external_exports.object({ code }), req.body);
-    const row = await loadUser(ctx, a.user.id);
-    if (!row.totp_enabled_at) throw badRequest("Ative a verifica\xE7\xE3o em duas etapas primeiro.");
-    if (!await checkTotp(ctx, a.user.id, row, body.code)) throw badRequest("C\xF3digo incorreto ou j\xE1 usado.");
-    const codes = generateRecoveryCodes();
-    await ctx.db.query("UPDATE users SET totp_recovery_hashes = $2 WHERE id = $1", [a.user.id, hashCodes(ctx, a.user.id, codes)]);
-    await ctx.db.query(`INSERT INTO audit_log(org_id, user_id, action) VALUES ($1, $2, 'auth.2fa_recovery_regenerated')`, [a.org.id, a.user.id]);
-    return { ok: true, recoveryCodes: codes };
-  });
-}
+import { createHmac as createHmac3, hkdfSync, randomBytes as randomBytes3 } from "node:crypto";
 
 // ../../packages/domain/src/money.ts
 var EXPONENTS = {
@@ -94683,6 +94253,1580 @@ async function raiseAlert(c, orgId, a) {
 }
 async function resolveAlert(c, orgId, dedupKey) {
   await c.query("UPDATE alerts SET resolved_at = now() WHERE org_id = $1 AND dedup_key = $2 AND resolved_at IS NULL", [orgId, dedupKey]);
+}
+
+// src/meta/client.ts
+import { createHmac } from "node:crypto";
+var MetaApiError = class extends Error {
+  constructor(message, code2, httpStatus, fbtraceId) {
+    super(message);
+    this.code = code2;
+    this.httpStatus = httpStatus;
+    this.fbtraceId = fbtraceId;
+  }
+  code;
+  httpStatus;
+  fbtraceId;
+  get isTokenError() {
+    return this.code === 190 || this.code === 102;
+  }
+  get isRateLimit() {
+    return this.code !== null && [4, 17, 32, 613, 8e4, 80003, 80004].includes(this.code);
+  }
+  get isPermission() {
+    return this.code === 10 || this.code === 200 || this.code !== null && this.code >= 200 && this.code < 300;
+  }
+};
+var INSIGHT_FIELDS = "spend,impressions,clicks,inline_link_clicks,unique_inline_link_clicks,ctr,cpc,actions,action_values,account_currency";
+function extractPurchase(actions) {
+  const map3 = /* @__PURE__ */ new Map();
+  for (const a of Array.isArray(actions) ? actions : []) if (a?.action_type) map3.set(String(a.action_type), Number(a.value ?? 0));
+  for (const t of ["offsite_conversion.fb_pixel_purchase", "omni_purchase", "purchase", "web_in_store_purchase"]) {
+    if (map3.has(t)) return map3.get(t);
+  }
+  return 0;
+}
+function extractAction(actions, type) {
+  for (const a of Array.isArray(actions) ? actions : []) if (a?.action_type === type) return Number(a.value ?? 0);
+  return 0;
+}
+function metricsFromInsight(i) {
+  const x = i ?? {};
+  return {
+    spend: String(x.spend ?? "0"),
+    impressions: Number(x.impressions ?? 0),
+    clicks: Number(x.clicks ?? 0),
+    linkClicks: Number(x.inline_link_clicks ?? 0),
+    uniqueLinkClicks: Number(x.unique_inline_link_clicks ?? 0),
+    landingPageViews: extractAction(x.actions, "landing_page_view"),
+    purchases: extractPurchase(x.actions),
+    revenue: String(extractPurchase(x.action_values)),
+    ctr: Number(x.ctr ?? 0),
+    cpc: String(x.cpc ?? "0"),
+    currency: x.account_currency ? String(x.account_currency).toUpperCase() : null
+  };
+}
+var MetaClient = class {
+  constructor(ctx, token) {
+    this.ctx = ctx;
+    this.token = token;
+  }
+  ctx;
+  token;
+  get base() {
+    return `${this.ctx.config.META_GRAPH_BASE_URL}/${this.ctx.config.META_GRAPH_VERSION}`;
+  }
+  withProof(params) {
+    if (this.ctx.config.META_APP_SECRET) {
+      params.set("appsecret_proof", createHmac("sha256", this.ctx.config.META_APP_SECRET).update(this.token).digest("hex"));
+    }
+  }
+  async request(method, urlOrPath, params = {}) {
+    const url2 = new URL(urlOrPath.startsWith("http") ? urlOrPath : this.base + urlOrPath);
+    const body = new URLSearchParams();
+    const target = method === "GET" ? url2.searchParams : body;
+    for (const [k, v] of Object.entries(params)) target.set(k, v);
+    if (!url2.searchParams.has("appsecret_proof")) this.withProof(method === "GET" ? url2.searchParams : body);
+    let res;
+    try {
+      res = await this.ctx.fetch(url2, {
+        method,
+        headers: { Authorization: `Bearer ${this.token}`, Accept: "application/json", ...method === "POST" ? { "Content-Type": "application/x-www-form-urlencoded" } : {} },
+        body: method === "POST" ? body : void 0,
+        signal: AbortSignal.timeout(2e4)
+      });
+    } catch (e) {
+      throw new MetaApiError(`Falha de conex\xE3o com a Meta: ${e.message}`, null, 0);
+    }
+    const json3 = await res.json().catch(() => ({}));
+    if (!res.ok || json3?.error) {
+      const err = json3?.error ?? {};
+      throw new MetaApiError(String(err.error_user_msg ?? err.message ?? `HTTP ${res.status}`), typeof err.code === "number" ? err.code : null, res.status, err.fbtrace_id);
+    }
+    return json3;
+  }
+  async getAll(path6, params, maxPages = 50) {
+    const first = await this.request("GET", path6, params);
+    const data = [...first.data ?? []];
+    let next = first.paging?.next;
+    for (let i = 0; next && i < maxPages; i++) {
+      const page2 = await this.request("GET", next);
+      data.push(...page2.data ?? []);
+      next = page2.paging?.next;
+    }
+    return data;
+  }
+  me() {
+    return this.request("GET", "/me", { fields: "id,name" });
+  }
+  /** GET/POST genéricos (usados pelas chamadas de teste da revisão do app). */
+  get(path6, params = {}) {
+    return this.request("GET", path6, params);
+  }
+  post(path6, params) {
+    return this.request("POST", path6, params);
+  }
+  async permissions() {
+    const r = await this.request("GET", "/me/permissions");
+    return (r.data ?? []).filter((p) => p.status === "granted").map((p) => String(p.permission));
+  }
+  adAccounts() {
+    return this.getAll("/me/adaccounts", { fields: "account_id,name,account_status,currency,timezone_name", limit: "200" });
+  }
+  /** Contas com os dados de saldo. Sem permissão para ler a cobrança, volta à lista simples (sem saldo). */
+  async adAccountsWithFunds() {
+    try {
+      return await this.getAll("/me/adaccounts", {
+        fields: "account_id,name,account_status,currency,timezone_name,is_prepay_account,balance,spend_cap,amount_spent,funding_source_details{type,display_string}",
+        limit: "200",
+        locale: "pt_BR"
+      });
+    } catch (e) {
+      if (e instanceof MetaApiError && !e.isTokenError && !e.isRateLimit && e.httpStatus !== 0) return this.adAccounts();
+      throw e;
+    }
+  }
+  /** Insights diários da conta (inclui campanhas excluídas/arquivadas — bate com o Gerenciador). */
+  accountInsightsDaily(accountId, since, until) {
+    return this.getAll(`/${accountId}/insights`, {
+      level: "account",
+      time_increment: "1",
+      fields: `${INSIGHT_FIELDS},date_start`,
+      time_range: JSON.stringify({ since, until }),
+      limit: "500"
+    });
+  }
+  campaigns(accountId, since, until) {
+    return this.getAll(`/${accountId}/campaigns`, {
+      fields: `id,name,status,effective_status,objective,daily_budget,lifetime_budget,insights.time_range(${JSON.stringify({ since, until })}){${INSIGHT_FIELDS}}`,
+      limit: "200"
+    });
+  }
+  adsets(accountId, since, until, campaignIds = []) {
+    const params = {
+      fields: `id,name,status,effective_status,campaign_id,campaign{name},daily_budget,lifetime_budget,insights.time_range(${JSON.stringify({ since, until })}){${INSIGHT_FIELDS}}`,
+      limit: "500"
+    };
+    if (campaignIds.length) params.filtering = JSON.stringify([{ field: "campaign.id", operator: "IN", value: campaignIds }]);
+    return this.getAll(`/${accountId}/adsets`, params);
+  }
+  /** Anúncios da conta, opcionalmente só de algumas campanhas ou conjuntos. */
+  ads(accountId, since, until, campaignIds = [], adsetIds = []) {
+    const params = {
+      fields: `id,name,status,effective_status,campaign_id,campaign{name},adset_id,adset{name},insights.time_range(${JSON.stringify({ since, until })}){${INSIGHT_FIELDS}}`,
+      limit: "500"
+    };
+    const filter = [
+      ...campaignIds.length ? [{ field: "campaign.id", operator: "IN", value: campaignIds }] : [],
+      ...adsetIds.length ? [{ field: "adset.id", operator: "IN", value: adsetIds }] : []
+    ];
+    if (filter.length) params.filtering = JSON.stringify(filter);
+    return this.getAll(`/${accountId}/ads`, params);
+  }
+  updateStatus(id, status) {
+    return this.request("POST", `/${id}`, { status });
+  }
+  /**
+   * Duplica campanha (com conjuntos e anúncios) ou conjunto (com anúncios), em ETAPAS: a Meta só aceita
+   * a "cópia completa" (deep_copy) num pedido só com até 3 itens — acima disso recusa, e era por isso que
+   * duplicar não funcionava em campanhas maiores. Aqui: copia o item de cima já ATIVO, depois cada filho
+   * apontando para a cópia (mantendo o status de origem: o que estava pausado continua pausado).
+   * Itens excluídos/arquivados não são copiados. Pode ser repetido quantas vezes quiser.
+   */
+  async duplicate(id, type) {
+    if (type === "ad") return this.duplicateAd(id);
+    const top = await this.request("POST", `/${id}/copies`, { status_option: "ACTIVE", deep_copy: "false" });
+    const newId = String(top?.copied_campaign_id ?? top?.copied_adset_id ?? top?.id ?? "");
+    if (!newId) throw new MetaApiError("A Meta n\xE3o devolveu o ID da c\xF3pia.", null, 0);
+    const live2 = (rows) => rows.filter((x) => !["DELETED", "ARCHIVED"].includes(String(x?.effective_status ?? x?.status ?? "").toUpperCase()));
+    const out = { newId, adsets: 0, ads: 0, failed: 0, firstError: null };
+    const fail = (e) => {
+      out.failed++;
+      out.firstError ??= e.message;
+    };
+    const copyAds = async (fromAdset, toAdset) => {
+      const ads = live2(await this.getAll(`/${fromAdset}/ads`, { fields: "id,effective_status", limit: "200" }, 5));
+      for (const ad of ads) {
+        try {
+          await this.request("POST", `/${ad.id}/copies`, { adset_id: toAdset, status_option: "INHERITED_FROM_SOURCE" });
+          out.ads++;
+        } catch (e) {
+          try {
+            await this.adFromSameCreative(String(ad.id), toAdset);
+            out.ads++;
+          } catch (e2) {
+            fail(e2 instanceof MetaApiError && e2.httpStatus > 0 ? e2 : e);
+          }
+        }
+      }
+    };
+    if (type === "adset") {
+      await copyAds(id, newId);
+      return out;
+    }
+    const adsets = live2(await this.getAll(`/${id}/adsets`, { fields: "id,effective_status", limit: "200" }, 5));
+    for (const s of adsets) {
+      try {
+        const r = await this.request("POST", `/${s.id}/copies`, { campaign_id: newId, deep_copy: "false", status_option: "INHERITED_FROM_SOURCE" });
+        const nid = String(r?.copied_adset_id ?? r?.id ?? "");
+        out.adsets++;
+        if (nid) await copyAds(String(s.id), nid);
+      } catch (e) {
+        fail(e);
+      }
+    }
+    return out;
+  }
+  /**
+   * Anúncio duplicado no MESMO conjunto, já ativo. Usa o mesmo criativo/post (curtidas e comentários
+   * continuam juntos). Se a Meta recusar a cópia direta (campos de criativo descontinuados), cria o
+   * anúncio reaproveitando o criativo.
+   */
+  async duplicateAd(id) {
+    const out = { newId: "", adsets: 0, ads: 0, failed: 0, firstError: null };
+    try {
+      const r = await this.request("POST", `/${id}/copies`, { status_option: "ACTIVE" });
+      out.newId = String(r?.copied_ad_id ?? r?.id ?? "");
+    } catch (e) {
+      const src = await this.request("GET", `/${id}`, { fields: "adset_id" });
+      const adset = String(src?.adset_id ?? "");
+      if (!adset) throw e;
+      try {
+        const r = await this.adFromSameCreative(id, adset, "ACTIVE");
+        out.newId = String(r?.id ?? "");
+      } catch (e2) {
+        throw e2 instanceof MetaApiError && e2.httpStatus > 0 ? e2 : e;
+      }
+    }
+    if (!out.newId) throw new MetaApiError("A Meta n\xE3o devolveu o ID da c\xF3pia.", null, 0);
+    out.ads = 1;
+    return out;
+  }
+  /** Anúncio novo no conjunto `toAdset` usando o criativo já existente do anúncio `adId` (mesmo nome + " - Cópia", mesmo status). */
+  async adFromSameCreative(adId, toAdset, forceStatus) {
+    const src = await this.request("GET", `/${adId}`, { fields: "name,status,account_id,creative{id},tracking_specs" });
+    const creativeId = src?.creative?.id;
+    const account = String(src?.account_id ?? "").replace(/\D+/g, "");
+    if (!creativeId || !account) throw new MetaApiError("N\xE3o foi poss\xEDvel ler o criativo do an\xFAncio original.", null, 0);
+    const params = {
+      name: `${String(src.name ?? "An\xFAncio").slice(0, 380)} - C\xF3pia`,
+      adset_id: toAdset,
+      creative: JSON.stringify({ creative_id: String(creativeId) }),
+      status: forceStatus ?? (String(src.status ?? "").toUpperCase() === "ACTIVE" ? "ACTIVE" : "PAUSED")
+    };
+    if (Array.isArray(src.tracking_specs) && src.tracking_specs.length) params.tracking_specs = JSON.stringify(src.tracking_specs);
+    return this.request("POST", `/act_${account}/ads`, params);
+  }
+  /** Orçamento em unidade mínima da MOEDA DA CONTA (sem conversão — corrige P-25/P-27). */
+  updateBudget(id, field, amountMinor) {
+    return this.request("POST", `/${id}`, { [field]: amountMinor.toString() });
+  }
+};
+function metaAuthUrl(ctx, state, extraScopes = []) {
+  const p = new URLSearchParams({
+    client_id: ctx.config.META_APP_ID,
+    redirect_uri: metaRedirectUri(ctx),
+    state,
+    response_type: "code"
+  });
+  if (extraScopes.length) {
+    p.set("scope", [.../* @__PURE__ */ new Set(["ads_read", "ads_management", ...extraScopes])].join(","));
+    p.set("auth_type", "rerequest");
+  } else if (ctx.config.META_LOGIN_CONFIG_ID) p.set("config_id", ctx.config.META_LOGIN_CONFIG_ID);
+  else p.set("scope", "ads_read,ads_management");
+  return `https://www.facebook.com/${ctx.config.META_GRAPH_VERSION}/dialog/oauth?${p.toString()}`;
+}
+var metaRedirectUri = (ctx) => `${ctx.config.PUBLIC_API_URL}/v1/meta/callback`;
+async function exchangeCode(ctx, code2) {
+  const base2 = `${ctx.config.META_GRAPH_BASE_URL}/${ctx.config.META_GRAPH_VERSION}/oauth/access_token`;
+  const call = async (params) => {
+    const res = await ctx.fetch(`${base2}?${new URLSearchParams(params)}`, { signal: AbortSignal.timeout(2e4) });
+    const j = await res.json().catch(() => ({}));
+    if (!res.ok || j.error || !j.access_token) {
+      throw new MetaApiError(String(j?.error?.message ?? `HTTP ${res.status}`), j?.error?.code ?? null, res.status);
+    }
+    return j;
+  };
+  const short = await call({
+    client_id: ctx.config.META_APP_ID,
+    client_secret: ctx.config.META_APP_SECRET,
+    redirect_uri: metaRedirectUri(ctx),
+    code: code2
+  });
+  let long = short;
+  try {
+    long = await call({
+      grant_type: "fb_exchange_token",
+      client_id: ctx.config.META_APP_ID,
+      client_secret: ctx.config.META_APP_SECRET,
+      fb_exchange_token: short.access_token
+    });
+  } catch (e) {
+    ctx.log.warn({ err: String(e) }, "troca por token longo falhou; usando token curto");
+  }
+  const exp = Number(long.expires_in ?? 0);
+  return { token: long.access_token, expiresAt: exp > 0 ? new Date(ctx.now().getTime() + exp * 1e3) : null };
+}
+var normalizeAccountId = (id) => {
+  const t = id.trim();
+  return t.startsWith("act_") ? t : `act_${t.replace(/\D+/g, "")}`;
+};
+
+// src/meta/service.ts
+async function getConnection(ctx, orgId) {
+  const r = await ctx.db.query(
+    "SELECT access_token_enc, selected_ad_account_id, ad_account_currency, status, token_expires_at, scopes FROM meta_connections WHERE org_id = $1",
+    [orgId]
+  );
+  const row = r.rows[0];
+  if (!row) return null;
+  return {
+    client: new MetaClient(ctx, ctx.box.decrypt(row.access_token_enc)),
+    accountId: row.selected_ad_account_id,
+    accountCurrency: row.ad_account_currency?.trim() ?? null,
+    status: row.status,
+    expiresAt: row.token_expires_at,
+    scopes: row.scopes
+  };
+}
+async function handleMetaError(ctx, orgId, e) {
+  if (e instanceof MetaApiError && e.isTokenError) {
+    await ctx.db.query(`UPDATE meta_connections SET status = 'expired', last_error = $2, updated_at = now() WHERE org_id = $1`, [orgId, e.message]);
+    await raiseAlert(ctx.db, orgId, {
+      kind: "meta_token",
+      severity: "critical",
+      dedupKey: "meta_token",
+      title: "Conex\xE3o com o Facebook Ads expirou ou foi revogada",
+      detail: "Reconecte a conta em Integra\xE7\xF5es \u2192 Meta Ads."
+    });
+  } else if (e instanceof MetaApiError) {
+    await ctx.db.query("UPDATE meta_connections SET last_error = $2, updated_at = now() WHERE org_id = $1", [orgId, e.message]);
+  }
+  throw e;
+}
+var inflight = /* @__PURE__ */ new Map();
+var STALE_MAX_SEC = 24 * 3600;
+var PATCH_TTL_MS = 5 * 6e4;
+var patches = /* @__PURE__ */ new Map();
+var ENTITY_PREFIXES = ["campaign:", "adset:", "ad:"];
+var isEntityKey = (key) => ENTITY_PREFIXES.some((p) => key.startsWith(p));
+var ENTITY_SQL = `(cache_key LIKE 'campaign:%' OR cache_key LIKE 'adset:%' OR cache_key LIKE 'ad:%')`;
+function overlay(orgId, key, data, fresh) {
+  const list2 = patches.get(orgId);
+  if (!list2?.length || !isEntityKey(key) || !Array.isArray(data)) return data;
+  const now = Date.now();
+  const live2 = list2.filter((p) => now - p.at < PATCH_TTL_MS);
+  const out = data.map((row) => {
+    let r = row;
+    for (const p of live2) {
+      if (String(row.id) !== p.id) continue;
+      if (fresh && Object.entries(p.patch).every(([k, v]) => String(row[k] ?? "") === v)) {
+        p.at = 0;
+        continue;
+      }
+      r = { ...r, ...p.patch };
+    }
+    return r;
+  });
+  const keep = live2.filter((p) => p.at > 0);
+  if (keep.length) patches.set(orgId, keep);
+  else patches.delete(orgId);
+  return out;
+}
+async function patchEntity(ctx, orgId, id, patch) {
+  patches.set(orgId, [...(patches.get(orgId) ?? []).filter((p) => p.id !== id), { id, patch, at: Date.now() }]);
+  const r = await ctx.db.query(
+    `SELECT cache_key, data FROM meta_insights_cache WHERE org_id = $1 AND ${ENTITY_SQL}`,
+    [orgId]
+  );
+  for (const row of r.rows) {
+    if (!Array.isArray(row.data) || !row.data.some((x) => String(x?.id) === id)) continue;
+    const data = row.data.map((x) => String(x?.id) === id ? { ...x, ...patch } : x);
+    await ctx.db.query("UPDATE meta_insights_cache SET data = $3 WHERE org_id = $1 AND cache_key = $2", [orgId, row.cache_key, JSON.stringify(data)]);
+  }
+}
+async function invalidateEntities(ctx, orgId) {
+  await ctx.db.query(`DELETE FROM meta_insights_cache WHERE org_id = $1 AND ${ENTITY_SQL}`, [orgId]);
+  for (const k of inflight.keys()) if (ENTITY_PREFIXES.some((p) => k.startsWith(`${orgId}|${p}`))) inflight.delete(k);
+}
+var FRESH_MIN_SEC = 10;
+async function cached2(ctx, orgId, key, ttlSec, load, fresh = false) {
+  const r = await ctx.db.query(
+    "SELECT data, EXTRACT(EPOCH FROM (now() - fetched_at))::int AS age FROM meta_insights_cache WHERE org_id = $1 AND cache_key = $2",
+    [orgId, key]
+  );
+  const row = r.rows[0];
+  const refresh = () => {
+    const k = `${orgId}|${key}`;
+    let p = inflight.get(k);
+    if (!p) {
+      p = (async () => {
+        const data = overlay(orgId, key, await load(), true);
+        await ctx.db.query(
+          `INSERT INTO meta_insights_cache(org_id, cache_key, data) VALUES ($1, $2, $3)
+           ON CONFLICT (org_id, cache_key) DO UPDATE SET data = EXCLUDED.data, fetched_at = now()`,
+          [orgId, key, JSON.stringify(data)]
+        );
+        return data;
+      })().finally(() => inflight.delete(k));
+      inflight.set(k, p);
+    }
+    return p;
+  };
+  if (fresh && (!row || row.age >= FRESH_MIN_SEC)) return refresh();
+  if (row && row.age <= ttlSec) return overlay(orgId, key, row.data, false);
+  if (row && row.age <= STALE_MAX_SEC) {
+    refresh().catch((e) => handleMetaError(ctx, orgId, e).catch(() => ctx.log.warn({ err: String(e), key }, "atualiza\xE7\xE3o da Meta em segundo plano falhou")));
+    return overlay(orgId, key, row.data, false);
+  }
+  return refresh();
+}
+var ttlFor = (until) => until >= localDate(/* @__PURE__ */ new Date(), "UTC") ? 300 : 6 * 3600;
+async function accountDaily(ctx, orgId, since, until, fresh = false) {
+  const conn = await getConnection(ctx, orgId);
+  if (!conn || !conn.accountId || conn.status !== "active") return null;
+  try {
+    const rows = await cached2(ctx, orgId, `daily:${conn.accountId}:${since}:${until}`, ttlFor(until), () => conn.client.accountInsightsDaily(conn.accountId, since, until), fresh);
+    const days = rows.map((r) => ({ ...metricsFromInsight(r), date: String(r.date_start) }));
+    return { currency: days[0]?.currency ?? conn.accountCurrency ?? "BRL", days };
+  } catch (e) {
+    return handleMetaError(ctx, orgId, e);
+  }
+}
+async function entities(ctx, orgId, level, since, until, campaignIds = [], adsetIds = [], fresh = false) {
+  const conn = await getConnection(ctx, orgId);
+  if (!conn || !conn.accountId || conn.status !== "active") return null;
+  try {
+    const key = `${level}:${conn.accountId}:${since}:${until}:${campaignIds.join(",")}${adsetIds.length ? `:${adsetIds.join(",")}` : ""}`;
+    const raw = await cached2(ctx, orgId, key, Math.min(ttlFor(until), 120), () => level === "campaign" ? conn.client.campaigns(conn.accountId, since, until) : level === "adset" ? conn.client.adsets(conn.accountId, since, until, campaignIds) : conn.client.ads(conn.accountId, since, until, campaignIds, adsetIds), fresh);
+    const currency = conn.accountCurrency ?? "BRL";
+    const rows = raw.map((c) => ({
+      ...metricsFromInsight(c.insights?.data?.[0]),
+      currency,
+      id: String(c.id),
+      name: String(c.name ?? ""),
+      status: String(c.status ?? ""),
+      effectiveStatus: String(c.effective_status ?? c.status ?? ""),
+      objective: c.objective,
+      campaignId: c.campaign_id,
+      campaignName: c.campaign?.name,
+      adsetId: c.adset_id != null ? String(c.adset_id) : void 0,
+      adsetName: c.adset?.name,
+      dailyBudgetMinor: c.daily_budget != null ? String(c.daily_budget) : null,
+      lifetimeBudgetMinor: c.lifetime_budget != null ? String(c.lifetime_budget) : null
+    }));
+    return { currency, rows };
+  } catch (e) {
+    return handleMetaError(ctx, orgId, e);
+  }
+}
+var metaMoneyToMinor = (v, currency) => parseAmount(v, currency, "major") ?? 0n;
+var adAccounts = (ctx, orgId, conn) => cached2(ctx, orgId, "accounts", 0, () => conn.client.adAccountsWithFunds(), true);
+function accountFunds(x) {
+  if (x?.balance === void 0 && x?.spend_cap === void 0 && !x?.funding_source_details) return null;
+  const currency = String(x.currency ?? "BRL");
+  const text = String(x.funding_source_details?.display_string ?? "");
+  const stored = Number(x.funding_source_details?.type) === 20;
+  const prepaid = x.is_prepay_account === true || stored;
+  const minor = (v) => parseAmount(v, currency, "minor");
+  const found = prepaid && !text.includes("*") && (stored || /saldo|balance|fundos|funds/i.test(text)) ? /\d[\d.,\s\u00a0]*/.exec(text)?.[0].replace(/[\s\u00a0]/g, "").replace(/[.,]$/, "") : void 0;
+  const cap = minor(x.spend_cap) ?? 0n;
+  const left = cap - (minor(x.amount_spent) ?? 0n);
+  return {
+    prepaid,
+    balanceMinor: found ? parseAmount(found, currency, "major")?.toString() ?? null : null,
+    capLeftMinor: cap > 0n ? (left > 0n ? left : 0n).toString() : null,
+    owedMinor: prepaid ? null : minor(x.balance)?.toString() ?? null
+  };
+}
+async function invalidateCache(ctx, orgId) {
+  await ctx.db.query("DELETE FROM meta_insights_cache WHERE org_id = $1", [orgId]);
+}
+
+// src/fx/service.ts
+var LOOKBACK_DAYS = 10;
+async function refreshRates(ctx) {
+  let stored = 0;
+  const sources = [];
+  let date5 = localDate(ctx.now(), "UTC");
+  try {
+    const r = await ctx.fetch("https://api.frankfurter.dev/v1/latest?base=EUR", { signal: AbortSignal.timeout(1e4) });
+    if (r.ok) {
+      const j = await r.json();
+      date5 = j.date;
+      for (const [quote, rate] of Object.entries(j.rates)) stored += await storeRate(ctx.db, j.date, "EUR", quote, rate, "ecb-frankfurter");
+      stored += await storeRate(ctx.db, j.date, "EUR", "EUR", 1, "identity");
+      sources.push("ecb-frankfurter");
+    }
+  } catch (e) {
+    ctx.log.warn({ err: String(e) }, "Frankfurter indispon\xEDvel");
+  }
+  try {
+    const r = await ctx.fetch("https://open.er-api.com/v6/latest/EUR", { signal: AbortSignal.timeout(1e4) });
+    if (r.ok) {
+      const j = await r.json();
+      if (j.result === "success") {
+        const d = new Date(j.time_last_update_unix * 1e3).toISOString().slice(0, 10);
+        for (const [quote, rate] of Object.entries(j.rates)) {
+          stored += await storeRate(ctx.db, d, "EUR", quote, rate, "open-er-api", false);
+        }
+        sources.push("open-er-api");
+      }
+    }
+  } catch (e) {
+    ctx.log.warn({ err: String(e) }, "open.er-api indispon\xEDvel");
+  }
+  return { date: date5, stored, sources };
+}
+async function storeRate(db, date5, base2, quote, rate, source, overwrite = true) {
+  if (!/^[A-Z]{3}$/.test(quote) || !(rate > 0)) return 0;
+  const r = await db.query(
+    `INSERT INTO fx_rates(rate_date, base, quote, rate, source) VALUES ($1, $2, $3, $4, $5)
+     ON CONFLICT (rate_date, base, quote) DO ${overwrite ? "UPDATE SET rate = EXCLUDED.rate, source = EXCLUDED.source, fetched_at = now()" : "NOTHING"}`,
+    [date5, base2, quote, rate.toFixed(8), source]
+  );
+  return r.rowCount ?? 0;
+}
+var recentHistoryFetch = /* @__PURE__ */ new Map();
+async function ensureFxRates(ctx, currencies, since, until) {
+  const list2 = [...new Set(currencies.map((c) => String(c ?? "").trim().toUpperCase()).filter((c) => /^[A-Z]{3}$/.test(c) && c !== "EUR"))];
+  if (!list2.length) return;
+  const covered = await ctx.db.query(
+    `SELECT quote FROM fx_rates WHERE base = 'EUR' AND quote = ANY($1) AND rate_date BETWEEN ($2::date - $3::int) AND $2::date GROUP BY quote`,
+    [list2, since, LOOKBACK_DAYS]
+  );
+  const have = new Set(covered.rows.map((r) => r.quote));
+  const missing = list2.filter((c) => !have.has(c));
+  if (!missing.length) return;
+  const key = `${missing.sort().join(",")}:${since}:${until}`;
+  const last = recentHistoryFetch.get(key) ?? 0;
+  if (Date.now() - last < 30 * 6e4) return;
+  recentHistoryFetch.set(key, Date.now());
+  const start = new Date(Date.parse(since) - LOOKBACK_DAYS * 864e5).toISOString().slice(0, 10);
+  try {
+    const r = await ctx.fetch(`https://api.frankfurter.dev/v1/${start}..${until}?base=EUR&symbols=${missing.join(",")}`, { signal: AbortSignal.timeout(1e4) });
+    if (!r.ok) {
+      ctx.log.warn({ status: r.status, missing }, "c\xE2mbio hist\xF3rico indispon\xEDvel");
+      return;
+    }
+    const j = await r.json();
+    let stored = 0;
+    for (const [date5, rates] of Object.entries(j.rates ?? {})) {
+      for (const [quote, rate] of Object.entries(rates)) stored += await storeRate(ctx.db, date5, "EUR", quote, rate, "ecb-frankfurter", false);
+    }
+    ctx.log.info({ missing, since: start, until, stored }, "c\xE2mbio hist\xF3rico gravado");
+  } catch (e) {
+    ctx.log.warn({ err: String(e), missing }, "c\xE2mbio hist\xF3rico falhou");
+  }
+}
+var FxTable = class _FxTable {
+  byQuote = /* @__PURE__ */ new Map();
+  /** Carrega as cotações do período, buscando o histórico que faltar (use nos relatórios). */
+  static async loadFor(ctx, currencies, since, until) {
+    await ensureFxRates(ctx, currencies, since, until);
+    return _FxTable.load(ctx.db, currencies, since, until);
+  }
+  static async load(db, currencies, since, until) {
+    const t = new _FxTable();
+    const list2 = [...new Set(currencies.filter((c) => c && c !== "EUR"))];
+    if (list2.length) {
+      const r = await db.query(
+        `SELECT rate_date::text AS date, quote, rate::text AS rate, source FROM fx_rates
+          WHERE base = 'EUR' AND quote = ANY($1) AND rate_date BETWEEN ($2::date - $4::int) AND $3::date
+          ORDER BY quote, rate_date`,
+        [list2, since, until, LOOKBACK_DAYS]
+      );
+      for (const row of r.rows) {
+        const arr = t.byQuote.get(row.quote) ?? [];
+        arr.push({ date: row.date, rate: row.rate, source: row.source });
+        t.byQuote.set(row.quote, arr);
+      }
+    }
+    return t;
+  }
+  /** Cotação EUR→currency válida na data (última até a data, dentro da janela). */
+  eurTo(currency, date5) {
+    if (currency === "EUR") return { rate: "1", date: date5, source: "identity" };
+    const arr = this.byQuote.get(currency);
+    if (!arr) return null;
+    let best = null;
+    for (const r of arr) if (r.date <= date5) best = r;
+    if (!best) return null;
+    const ageDays = (Date.parse(date5) - Date.parse(best.date)) / 864e5;
+    return ageDays <= LOOKBACK_DAYS ? best : null;
+  }
+  quote(from, to, date5) {
+    if (from === to) return { base: from, quote: to, rate: "1", rateDate: date5, source: "identity" };
+    const a = this.eurTo(from, date5);
+    const b = this.eurTo(to, date5);
+    if (!a || !b) return null;
+    return { base: from, quote: to, rate: crossRate(a.rate, b.rate), rateDate: a.date > b.date ? a.date : b.date, source: `${a.source}/${b.source}` };
+  }
+  convert(amountMinor, from, to, date5) {
+    return convertWithQuote(amountMinor, from, to, this.quote(from, to, date5));
+  }
+};
+
+// src/reports/dashboard.ts
+var empty = () => ({ count: 0, amountMinor: 0n, unconverted: 0, netMinor: 0n, netReported: 0 });
+async function salesBuckets(ctx, org, w, f, fx, column, statusFilter) {
+  const r = await ctx.db.query(
+    `SELECT to_char((${column} AT TIME ZONE $4)::date, 'YYYY-MM-DD') AS day, currency, count(*)::int AS n, COALESCE(sum(amount_minor), 0)::bigint AS amount,
+            COALESCE(sum(COALESCE(net_minor, amount_minor * (10000 - $7::int) / 10000)), 0)::bigint AS net, count(net_minor)::int AS net_reported
+       FROM payments
+      WHERE org_id = $1 AND ${column} >= $2 AND ${column} < $3 AND ${statusFilter}
+        AND ($5::uuid IS NULL OR pixel_id = $5) AND ($6::text IS NULL OR provider = $6)
+      GROUP BY 1, 2`,
+    [org.id, w.startUtc, w.endUtc, org.timezone, f.pixelId ?? null, f.provider ?? null, org.fee_estimate_bp ?? 0]
+  );
+  const total = empty();
+  const byDay = /* @__PURE__ */ new Map();
+  for (const row of r.rows) {
+    const day = row.day;
+    const b = byDay.get(day) ?? empty();
+    b.count += row.n;
+    total.count += row.n;
+    b.netReported += row.net_reported;
+    total.netReported += row.net_reported;
+    if (row.currency) {
+      const cur = String(row.currency).trim();
+      const c = fx.convert(BigInt(row.amount), cur, org.reporting_currency, day);
+      const cn = fx.convert(BigInt(row.net), cur, org.reporting_currency, day);
+      if (c.converted) {
+        b.amountMinor += c.amountMinor;
+        total.amountMinor += c.amountMinor;
+      } else {
+        b.unconverted += row.n;
+        total.unconverted += row.n;
+      }
+      if (cn.converted) {
+        b.netMinor += cn.amountMinor;
+        total.netMinor += cn.amountMinor;
+      }
+    }
+    byDay.set(day, b);
+  }
+  return { total, byDay };
+}
+async function salesBreakdown(ctx, org, w, f, fx) {
+  const r = await ctx.db.query(
+    `SELECT to_char((approved_at AT TIME ZONE $4)::date, 'YYYY-MM-DD') AS day, extract(hour FROM approved_at AT TIME ZONE $4)::int AS hour,
+            provider, currency, count(*)::int AS n, COALESCE(sum(amount_minor), 0)::bigint AS amount
+       FROM payments
+      WHERE org_id = $1 AND approved_at >= $2 AND approved_at < $3 AND status = 'approved'
+        AND ($5::uuid IS NULL OR pixel_id = $5) AND ($6::text IS NULL OR provider = $6)
+      GROUP BY 1, 2, 3, 4`,
+    [org.id, w.startUtc, w.endUtc, org.timezone, f.pixelId ?? null, f.provider ?? null]
+  );
+  const hourly = Array.from({ length: 24 }, (_, hour) => ({ hour, sales: 0, revenueMinor: 0n }));
+  const providers = /* @__PURE__ */ new Map();
+  for (const row of r.rows) {
+    const h = hourly[row.hour];
+    const pv = providers.get(row.provider) ?? { provider: String(row.provider), sales: 0, revenueMinor: 0n };
+    h.sales += row.n;
+    pv.sales += row.n;
+    if (row.currency) {
+      const c = fx.convert(BigInt(row.amount), String(row.currency).trim(), org.reporting_currency, row.day);
+      if (c.converted) {
+        h.revenueMinor += c.amountMinor;
+        pv.revenueMinor += c.amountMinor;
+      }
+    }
+    providers.set(pv.provider, pv);
+  }
+  return { hourly, byProvider: [...providers.values()].sort((a, b) => b.sales - a.sales || Number(b.revenueMinor - a.revenueMinor)) };
+}
+async function currenciesInUse(ctx, orgId) {
+  const r = await ctx.db.query("SELECT DISTINCT currency FROM payments WHERE org_id = $1 AND currency IS NOT NULL", [orgId]);
+  return r.rows.map((x) => String(x.currency).trim());
+}
+async function windowKpis(ctx, org, w, f, withMeta, breakdown = false) {
+  const meta3 = withMeta && !f.pixelId && !f.provider ? await accountDaily(ctx, org.id, w.since, w.until).catch(() => null) : null;
+  const fx = await FxTable.loadFor(ctx, [org.reporting_currency, ...await currenciesInUse(ctx, org.id), meta3?.currency ?? ""], w.since, w.until);
+  const confirmed = await salesBuckets(ctx, org, w, f, fx, "approved_at", `status = 'approved'`);
+  const reversed = await salesBuckets(ctx, org, w, f, fx, "reversed_at", `status IN ('refunded', 'chargeback') AND approved_at IS NOT NULL`);
+  const created = await ctx.db.query(
+    `SELECT status, count(*)::int AS n, COALESCE(sum(amount_minor), 0)::bigint AS amount, max(currency) AS any_currency, count(DISTINCT currency)::int AS currencies
+       FROM payments WHERE org_id = $1 AND created_at >= $2 AND created_at < $3
+        AND ($4::uuid IS NULL OR pixel_id = $4) AND ($5::text IS NULL OR provider = $5)
+      GROUP BY status`,
+    [org.id, w.startUtc, w.endUtc, f.pixelId ?? null, f.provider ?? null]
+  );
+  const byStatus = Object.fromEntries(created.rows.map((r) => [r.status, r.n]));
+  const createdTotal = created.rows.reduce((n, r) => n + r.n, 0);
+  const approvedLike = (byStatus.approved ?? 0) + (byStatus.refunded ?? 0) + (byStatus.chargeback ?? 0);
+  const pendingRow = created.rows.find((r) => r.status === "pending");
+  let spendMinor = 0n;
+  let metaPurchases = 0;
+  let metaRevenueMinor = 0n;
+  let linkClicks = 0;
+  let lpv = 0;
+  let spendUnconvertedDays = 0;
+  const spendByDay = /* @__PURE__ */ new Map();
+  if (meta3) {
+    for (const d of meta3.days) {
+      const s = fx.convert(metaMoneyToMinor(d.spend, meta3.currency), meta3.currency, org.reporting_currency, d.date);
+      const rv = fx.convert(metaMoneyToMinor(d.revenue, meta3.currency), meta3.currency, org.reporting_currency, d.date);
+      if (s.converted) {
+        spendMinor += s.amountMinor;
+        spendByDay.set(d.date, s.amountMinor);
+      } else spendUnconvertedDays++;
+      if (rv.converted) metaRevenueMinor += rv.amountMinor;
+      metaPurchases += d.purchases;
+      linkClicks += d.linkClicks;
+      lpv += d.landingPageViews;
+    }
+  }
+  const funnel = await ctx.db.query(
+    `SELECT event_name, sum(n)::int AS n FROM tracking_counts
+      WHERE org_id = $1 AND at >= $2 AND at < $3 AND ($4::uuid IS NULL OR pixel_id = $4)
+        AND event_name IN ('PageView', 'InitiateCheckout') GROUP BY event_name`,
+    [org.id, w.startUtc, w.endUtc, f.pixelId ?? null]
+  );
+  const ev = Object.fromEntries(funnel.rows.map((r) => [r.event_name, r.n]));
+  const revenue = confirmed.total.amountMinor;
+  const extra = breakdown ? await salesBreakdown(ctx, org, w, f, fx) : null;
+  const sales = confirmed.total.count;
+  return {
+    window: { since: w.since, until: w.until, days: w.days },
+    sales,
+    revenueMinor: revenue,
+    refunds: { count: reversed.total.count, amountMinor: reversed.total.amountMinor },
+    pending: { count: byStatus.pending ?? 0, amountMinor: pendingRow?.currencies === 1 ? BigInt(pendingRow.amount) : null, currency: pendingRow?.currencies === 1 ? String(pendingRow.any_currency).trim() : null },
+    canceledOrFailed: (byStatus.canceled ?? 0) + (byStatus.failed ?? 0),
+    paymentsCreated: createdTotal,
+    approvalRate: createdTotal ? approvedLike / createdTotal : null,
+    unconvertedSales: confirmed.total.unconverted,
+    averageTicketMinor: sales ? revenue / BigInt(sales) : null,
+    meta: meta3 ? { connected: true, accountCurrency: meta3.currency, spendMinor, purchases: metaPurchases, revenueMinor: metaRevenueMinor, linkClicks, landingPageViews: lpv, unconvertedDays: spendUnconvertedDays } : { connected: false },
+    cpaMinor: meta3 && sales ? spendMinor / BigInt(sales) : null,
+    roas: meta3 && spendMinor > 0n ? Number(revenue) / Number(spendMinor) : null,
+    netRevenueMinor: confirmed.total.netMinor,
+    netReportedSales: confirmed.total.netReported,
+    profitMinor: meta3 ? confirmed.total.netMinor - spendMinor : null,
+    funnel: { linkClicks: meta3 ? linkClicks : null, landingPageViews: meta3 ? lpv : null, pageViews: ev.PageView ?? 0, initiateCheckouts: ev.InitiateCheckout ?? 0, sales },
+    conversionRate: (ev.PageView ?? 0) > 0 ? sales / (ev.PageView ?? 1) : null,
+    series: eachDay(w.since, w.until).map((day) => ({
+      day,
+      sales: confirmed.byDay.get(day)?.count ?? 0,
+      revenueMinor: confirmed.byDay.get(day)?.amountMinor ?? 0n,
+      refundsMinor: reversed.byDay.get(day)?.amountMinor ?? 0n,
+      spendMinor: spendByDay.get(day) ?? (meta3 ? 0n : null)
+    })),
+    ...extra ?? {}
+  };
+}
+async function monthlyGoal(ctx, org) {
+  const month = reportWindow("this_month", org.timezone, { now: ctx.now() });
+  const fx = await FxTable.loadFor(ctx, [org.reporting_currency, ...await currenciesInUse(ctx, org.id)], month.since, month.until);
+  const b = await salesBuckets(ctx, org, month, {}, fx, "approved_at", `status = 'approved'`);
+  return { currency: org.reporting_currency, goalMinor: org.goal_monthly_minor, achievedMinor: b.total.amountMinor, sales: b.total.count };
+}
+async function lifetimeRevenue(ctx, org) {
+  const first = await ctx.db.query(`SELECT min(approved_at) AS at FROM payments WHERE org_id = $1 AND status = 'approved'`, [org.id]);
+  const start = first.rows[0]?.at;
+  if (!start) return { currency: org.reporting_currency, revenueMinor: 0n, sales: 0, unconverted: 0, since: null };
+  const end = new Date(ctx.now().getTime() + 6e4);
+  const local = (d) => new Intl.DateTimeFormat("en-CA", { timeZone: org.timezone, year: "numeric", month: "2-digit", day: "2-digit" }).format(d);
+  const w = { preset: "custom", timezone: org.timezone, since: local(start), until: local(end), startUtc: start, endUtc: end, days: 0 };
+  const fx = await FxTable.loadFor(ctx, [org.reporting_currency, ...await currenciesInUse(ctx, org.id)], w.since, w.until);
+  const b = await salesBuckets(ctx, org, w, {}, fx, "approved_at", `status = 'approved'`);
+  return { currency: org.reporting_currency, revenueMinor: b.total.amountMinor, sales: b.total.count, unconverted: b.total.unconverted, since: w.since };
+}
+async function businessSummary(ctx, org) {
+  const today = localDate(ctx.now(), org.timezone);
+  const weekday = ((/* @__PURE__ */ new Date(`${today}T12:00:00Z`)).getUTCDay() + 6) % 7;
+  const weekStart = addDays(today, -weekday);
+  const monthStart = today.slice(0, 8) + "01";
+  const lastMonthEnd = addDays(monthStart, -1);
+  const lastMonthStart = lastMonthEnd.slice(0, 8) + "01";
+  const elapsedInMonth = diffDays(monthStart, today);
+  const lastMonthSameDay = diffDays(addDays(lastMonthStart, elapsedInMonth), lastMonthEnd) < 0 ? lastMonthEnd : addDays(lastMonthStart, elapsedInMonth);
+  const prevWeekStart = addDays(weekStart, -7);
+  const since = prevWeekStart < lastMonthStart ? prevWeekStart : lastMonthStart;
+  const w = reportWindow("custom", org.timezone, { now: ctx.now(), since, until: today });
+  const meta3 = await accountDaily(ctx, org.id, since, today).catch(() => null);
+  const fx = await FxTable.loadFor(ctx, [org.reporting_currency, ...await currenciesInUse(ctx, org.id), meta3?.currency ?? ""], since, today);
+  const sales = await salesBuckets(ctx, org, w, {}, fx, "approved_at", `status = 'approved'`);
+  const spendByDay = /* @__PURE__ */ new Map();
+  for (const d of meta3?.days ?? []) {
+    const c = fx.convert(metaMoneyToMinor(d.spend, meta3.currency), meta3.currency, org.reporting_currency, d.date);
+    if (c.converted) spendByDay.set(d.date, c.amountMinor);
+  }
+  const sum = (from, to) => {
+    let n = 0;
+    let revenue = 0n;
+    let net8 = 0n;
+    let netReported = 0;
+    let spend = 0n;
+    for (const day of eachDay(from, to)) {
+      const b = sales.byDay.get(day);
+      if (b) {
+        n += b.count;
+        revenue += b.amountMinor;
+        net8 += b.netMinor;
+        netReported += b.netReported;
+      }
+      spend += spendByDay.get(day) ?? 0n;
+    }
+    return {
+      sales: n,
+      revenueMinor: revenue,
+      netRevenueMinor: net8,
+      netReportedSales: netReported,
+      spendMinor: meta3 ? spend : null,
+      // lucro = o que fica com você (líquido do gateway, ou bruto − taxa estimada) − gasto com anúncios
+      profitMinor: meta3 ? net8 - spend : null,
+      roas: meta3 && spend > 0n ? Number(revenue) / Number(spend) : null
+    };
+  };
+  const series = (from, to) => eachDay(from, to).map((day) => ({
+    day,
+    sales: sales.byDay.get(day)?.count ?? 0,
+    revenueMinor: sales.byDay.get(day)?.amountMinor ?? 0n,
+    netMinor: sales.byDay.get(day)?.netMinor ?? 0n,
+    refundsMinor: 0n,
+    spendMinor: meta3 ? spendByDay.get(day) ?? 0n : null
+  }));
+  return {
+    metaConnected: !!meta3,
+    feeEstimatePct: (org.fee_estimate_bp ?? 0) / 100,
+    day: { since: today, until: today, current: sum(today, today), previous: sum(addDays(today, -1), addDays(today, -1)), series: series(today, today) },
+    week: { since: weekStart, until: today, current: sum(weekStart, today), previous: sum(prevWeekStart, addDays(today, -7)), series: series(weekStart, today) },
+    month: { since: monthStart, until: today, current: sum(monthStart, today), previous: sum(lastMonthStart, lastMonthSameDay), series: series(monthStart, today) },
+    lastMonth: { since: lastMonthStart, until: lastMonthEnd, total: sum(lastMonthStart, lastMonthEnd) }
+  };
+}
+async function dashboard(ctx, org, q) {
+  const w = reportWindow(q.preset, org.timezone, { now: ctx.now(), since: q.since, until: q.until });
+  const filters = { pixelId: q.pixelId, provider: q.provider };
+  const [current, previous] = await Promise.all([
+    windowKpis(ctx, org, w, filters, true, true),
+    windowKpis(ctx, org, previousWindow(w), filters, true)
+  ]);
+  const fxToday = await FxTable.loadFor(ctx, [org.reporting_currency, ...await currenciesInUse(ctx, org.id)], reportWindow("this_month", org.timezone, { now: ctx.now() }).since, reportWindow("today", org.timezone, { now: ctx.now() }).until);
+  const today = await salesBuckets(ctx, org, reportWindow("today", org.timezone, { now: ctx.now() }), {}, fxToday, "approved_at", `status = 'approved'`);
+  const month = await salesBuckets(ctx, org, reportWindow("this_month", org.timezone, { now: ctx.now() }), {}, fxToday, "approved_at", `status = 'approved'`);
+  const capi = await ctx.db.query(
+    `SELECT status, sum(n)::int AS n FROM capi_counts WHERE org_id = $1 AND at >= $2 AND at < $3
+        AND ($4::uuid IS NULL OR pixel_id = $4) GROUP BY status`,
+    [org.id, w.startUtc, w.endUtc, q.pixelId ?? null]
+  );
+  const tracked = await ctx.db.query(
+    "SELECT COALESCE(sum(n), 0)::int AS n FROM tracking_counts WHERE org_id = $1 AND at >= $2 AND at < $3 AND ($4::uuid IS NULL OR pixel_id = $4)",
+    [org.id, w.startUtc, w.endUtc, q.pixelId ?? null]
+  );
+  const alerts = await ctx.db.query(`SELECT count(*)::int AS n FROM alerts WHERE org_id = $1 AND resolved_at IS NULL`, [org.id]);
+  return {
+    reportingCurrency: org.reporting_currency,
+    timezone: org.timezone,
+    current,
+    previous,
+    goals: {
+      daily: { goalMinor: org.goal_daily_minor, achievedMinor: today.total.amountMinor },
+      monthly: { goalMinor: org.goal_monthly_minor, achievedMinor: month.total.amountMinor }
+    },
+    events: {
+      received: tracked.rows[0]?.n ?? 0,
+      capi: Object.fromEntries(capi.rows.map((r) => [r.status, r.n]))
+    },
+    openAlerts: alerts.rows[0]?.n ?? 0
+  };
+}
+async function monthlySummary(ctx, org, months = 6) {
+  const n = Math.min(Math.max(Math.trunc(months) || 6, 2), 13);
+  const today = localDate(ctx.now(), org.timezone);
+  const starts = [today.slice(0, 8) + "01"];
+  while (starts.length < n) starts.unshift(addDays(starts[0], -1).slice(0, 8) + "01");
+  const since = starts[0];
+  const head = reportWindow("custom", org.timezone, { now: ctx.now(), since, until: since });
+  const tail = reportWindow("custom", org.timezone, { now: ctx.now(), since: today.slice(0, 8) + "01", until: today });
+  const w = { ...tail, since, startUtc: head.startUtc, days: diffDays(since, today) + 1 };
+  const meta3 = await accountDaily(ctx, org.id, since, today).catch(() => null);
+  const fx = await FxTable.loadFor(ctx, [org.reporting_currency, ...await currenciesInUse(ctx, org.id), meta3?.currency ?? ""], since, today);
+  const sales = await salesBuckets(ctx, org, w, {}, fx, "approved_at", `status = 'approved'`);
+  const spendByDay = /* @__PURE__ */ new Map();
+  for (const d of meta3?.days ?? []) {
+    const c = fx.convert(metaMoneyToMinor(d.spend, meta3.currency), meta3.currency, org.reporting_currency, d.date);
+    if (c.converted) spendByDay.set(d.date, c.amountMinor);
+  }
+  const firstQ = await ctx.db.query(`SELECT min(approved_at) AS at FROM payments WHERE org_id = $1 AND status = 'approved'`, [org.id]);
+  const firstSale = firstQ.rows[0]?.at ? localDate(firstQ.rows[0].at, org.timezone) : null;
+  const rows = starts.map((start, i) => {
+    const partial2 = i === starts.length - 1;
+    const end = partial2 ? today : addDays(starts[i + 1], -1);
+    const tracking = !firstSale || firstSale > end ? "none" : firstSale.slice(0, 7) === start.slice(0, 7) && Number(firstSale.slice(8)) > 3 ? "started" : "full";
+    let count = 0;
+    let revenue = 0n;
+    let net8 = 0n;
+    let spend = 0n;
+    for (const day of eachDay(start, end)) {
+      const b = sales.byDay.get(day);
+      if (b) {
+        count += b.count;
+        revenue += b.amountMinor;
+        net8 += b.netMinor;
+      }
+      if (!firstSale || day >= firstSale) spend += spendByDay.get(day) ?? 0n;
+    }
+    return {
+      month: start.slice(0, 7),
+      since: start,
+      until: end,
+      partial: partial2,
+      tracking,
+      days: diffDays(start, end) + 1,
+      sales: count,
+      revenueMinor: revenue,
+      netMinor: net8,
+      spendMinor: meta3 ? spend : null,
+      profitMinor: meta3 ? net8 - spend : null,
+      roas: meta3 && spend > 0n ? Number(revenue) / Number(spend) : null
+    };
+  });
+  const closed = rows.filter((r) => !r.partial && r.tracking === "full" && r.sales > 0);
+  const avg = (pick3) => {
+    const v = closed.map(pick3).filter((x) => x !== null);
+    return v.length ? v.reduce((a, b) => a + b, 0n) / BigInt(v.length) : null;
+  };
+  return {
+    currency: org.reporting_currency,
+    orgName: org.name,
+    metaConnected: !!meta3,
+    feeEstimatePct: (org.fee_estimate_bp ?? 0) / 100,
+    months: rows.filter((r) => r.tracking !== "none" || r.partial),
+    firstSale,
+    closedMonths: closed.length,
+    avgRevenueMinor: avg((r) => r.revenueMinor),
+    avgProfitMinor: avg((r) => r.profitMinor),
+    avgSpendMinor: avg((r) => r.spendMinor)
+  };
+}
+
+// src/notifications/push.ts
+var import_web_push2 = __toESM(require_src2(), 1);
+
+// src/notifications/vapid.ts
+var import_web_push = __toESM(require_src2(), 1);
+var cached3 = null;
+async function getVapidKeys(ctx) {
+  const subject = ctx.config.VAPID_SUBJECT;
+  if (ctx.config.VAPID_PUBLIC_KEY && ctx.config.VAPID_PRIVATE_KEY) {
+    return { publicKey: ctx.config.VAPID_PUBLIC_KEY, privateKey: ctx.config.VAPID_PRIVATE_KEY, subject, source: "env" };
+  }
+  if (cached3 && cached3.db === ctx.db) return cached3.keys;
+  const read = async () => {
+    const r = await ctx.db.query(`SELECT key, value FROM app_settings WHERE key IN ('vapid_public', 'vapid_private_enc')`);
+    const m = new Map(r.rows.map((x) => [x.key, x.value]));
+    const pub = m.get("vapid_public");
+    const priv = m.get("vapid_private_enc");
+    return pub && priv ? { publicKey: pub, privateKey: ctx.box.decrypt(priv) } : null;
+  };
+  let found = await read();
+  if (!found) {
+    const k = import_web_push.default.generateVAPIDKeys();
+    await ctx.db.query(
+      `INSERT INTO app_settings(key, value) VALUES ('vapid_public', $1), ('vapid_private_enc', $2) ON CONFLICT (key) DO NOTHING`,
+      [k.publicKey, ctx.box.encrypt(k.privateKey)]
+    );
+    found = await read();
+    if (!found) throw new Error("N\xE3o foi poss\xEDvel guardar as chaves do Web Push");
+    ctx.log.info({}, "chaves VAPID do Web Push geradas e guardadas no banco");
+  }
+  const keys = { ...found, subject, source: "database" };
+  cached3 = { db: ctx.db, keys };
+  return keys;
+}
+
+// src/notifications/push.ts
+async function deliver(ctx, subs, payload) {
+  const vapid = await getVapidKeys(ctx);
+  const body = JSON.stringify({ type: payload.kind ?? "sale", title: payload.title, body: payload.body, url: payload.url ?? "/", tag: payload.tag, ts: Date.now() });
+  let sent = 0, failed = 0, removed = 0;
+  await Promise.all(subs.map(async (s) => {
+    try {
+      const req = import_web_push2.default.generateRequestDetails(
+        { endpoint: s.endpoint, keys: { p256dh: s.p256dh, auth: s.auth } },
+        body,
+        // urgência alta: o Android entrega na hora mesmo com a tela apagada (economia de bateria)
+        { TTL: payload.ttlSeconds ?? 6 * 3600, urgency: "high", topic: void 0, vapidDetails: { subject: vapid.subject, publicKey: vapid.publicKey, privateKey: vapid.privateKey } }
+      );
+      const res = await ctx.fetch(req.endpoint, {
+        method: req.method,
+        headers: req.headers,
+        body: req.body,
+        signal: AbortSignal.timeout(1e4)
+      });
+      if (res.status === 404 || res.status === 410) {
+        await ctx.db.query("DELETE FROM push_subscriptions WHERE id = $1", [s.id]);
+        removed++;
+      } else if (res.ok) {
+        sent++;
+        await ctx.db.query("UPDATE push_subscriptions SET last_success_at = now() WHERE id = $1", [s.id]).catch(() => void 0);
+      } else {
+        failed++;
+        ctx.log.warn({ status: res.status, host: new URL(s.endpoint).host }, "push recusado pelo servi\xE7o de notifica\xE7\xF5es");
+      }
+    } catch (e) {
+      failed++;
+      ctx.log.warn({ err: String(e) }, "push falhou");
+    }
+  }));
+  return { sent, failed, removed, configured: true };
+}
+async function sendPushToOrg(ctx, orgId, payload, privatePayload) {
+  const subs = await ctx.db.query(
+    `SELECT ps.id, ps.endpoint, ps.p256dh, ps.auth, COALESCE(u.hide_names, false) AS hide_names
+       FROM push_subscriptions ps LEFT JOIN users u ON u.id = ps.user_id WHERE ps.org_id = $1`,
+    [orgId]
+  );
+  if (!privatePayload) return deliver(ctx, subs.rows, payload);
+  const [open2, hidden] = [subs.rows.filter((s) => !s.hide_names), subs.rows.filter((s) => s.hide_names)];
+  const [a, b] = await Promise.all([deliver(ctx, open2, payload), deliver(ctx, hidden, privatePayload)]);
+  return { sent: a.sent + b.sent, removed: a.removed + b.removed, failed: a.failed + b.failed, configured: a.configured && b.configured };
+}
+async function sendPushToUser(ctx, userId, orgId, payload) {
+  const subs = await ctx.db.query("SELECT id, endpoint, p256dh, auth FROM push_subscriptions WHERE user_id = $1 AND org_id = $2", [userId, orgId]);
+  return deliver(ctx, subs.rows, payload);
+}
+
+// src/notifications/auto.ts
+var SLOTS = [{ slot: "midday", hour: 12 }, { slot: "night", hour: 22 }];
+var WAIT_META_UNTIL_MIN = 30;
+var ORG_COLS = `o.id, o.name, o.reporting_currency, o.timezone, o.plan_status, o.plan_expires_at, o.goal_daily_minor, o.goal_monthly_minor, o.fee_estimate_bp`;
+var toOrg = (r) => ({ ...r, reporting_currency: String(r.reporting_currency).trim(), fee_estimate_bp: Number(r.fee_estimate_bp ?? 0) });
+function localTime(d, timeZone) {
+  const p = new Intl.DateTimeFormat("en-US", { timeZone, hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).formatToParts(d);
+  const n = (t) => Number(p.find((x) => x.type === t)?.value ?? 0);
+  return { hour: n("hour"), minute: n("minute") };
+}
+async function dayResult(ctx, org) {
+  const w = reportWindow("today", org.timezone, { now: ctx.now() });
+  const conn = await getConnection(ctx, org.id);
+  const connected = !!conn?.accountId;
+  const spend = connected ? await accountDaily(ctx, org.id, w.since, w.until, true).catch(() => null) : null;
+  const k = await windowKpis(ctx, org, w, {}, !!spend);
+  const ok = "spendMinor" in k.meta && k.meta.unconvertedDays === 0;
+  return {
+    currency: org.reporting_currency,
+    sales: k.sales,
+    revenueMinor: k.revenueMinor,
+    spendMinor: ok ? k.meta.spendMinor : null,
+    profitMinor: ok ? k.profitMinor : null,
+    roas: ok ? k.roas : null,
+    metaFailed: connected && !ok
+  };
+}
+function reportTexts(slot, r) {
+  const m = (v) => formatMoney(v, r.currency);
+  const night = slot === "night";
+  const sales = `${r.sales} ${r.sales === 1 ? "venda" : "vendas"}`;
+  if (r.profitMinor === null || r.spendMinor === null) {
+    return {
+      title: night ? `Hoje voc\xEA faturou ${m(r.revenueMinor)}${r.sales ? " \u{1F389}" : ""}` : `At\xE9 agora voc\xEA faturou ${m(r.revenueMinor)}`,
+      body: sales + (r.metaFailed ? " \u2022 Sem o lucro: a Meta n\xE3o informou o gasto agora" : "")
+    };
+  }
+  const roi = r.roas === null ? "" : `ROI ${r.roas.toFixed(2).replace(".", ",")} \u2022 `;
+  const body = `${roi}${sales} \u2022 Faturou ${m(r.revenueMinor)} \u2022 Gastou ${m(r.spendMinor)}`;
+  if (r.profitMinor > 0n) return { title: night ? `Parab\xE9ns! Hoje voc\xEA lucrou ${m(r.profitMinor)} \u{1F389}` : `Lucro at\xE9 agora: ${m(r.profitMinor)} \u{1F680}`, body };
+  if (r.profitMinor === 0n) return { title: night ? "Hoje voc\xEA empatou" : "At\xE9 agora: no zero a zero", body };
+  return { title: night ? `Hoje fechou com preju\xEDzo de ${m(-r.profitMinor)}` : `At\xE9 agora: ${m(-r.profitMinor)} no negativo`, body };
+}
+var reportPayload = (slot, r, day) => ({ kind: "report", ...reportTexts(slot, r), url: "/", tag: `report-${slot}-${day}`, ttlSeconds: 2 * 3600 });
+async function runDayReports(ctx) {
+  const now = ctx.now();
+  const rows = await ctx.db.query(
+    `SELECT ${ORG_COLS}, o.notify_midday, o.notify_night, o.report_midday_on::text AS midday_on, o.report_night_on::text AS night_on
+       FROM organizations o
+      WHERE (o.notify_midday OR o.notify_night) AND EXISTS (SELECT 1 FROM push_subscriptions p WHERE p.org_id = o.id)`
+  );
+  let sent = 0;
+  for (const row of rows.rows) {
+    try {
+      const { hour, minute } = localTime(now, row.timezone);
+      const slot = SLOTS.find((s) => s.hour === hour)?.slot;
+      const day = localDate(now, row.timezone);
+      if (!slot || !row[`notify_${slot}`] || row[`${slot}_on`] === day) continue;
+      const org = toOrg(row);
+      if (planState(org, now).blocked) continue;
+      const r = await dayResult(ctx, org);
+      if (r.metaFailed && minute < WAIT_META_UNTIL_MIN) continue;
+      const claim2 = await ctx.db.query(
+        `UPDATE organizations SET report_${slot}_on = $2::date WHERE id = $1 AND notify_${slot} AND report_${slot}_on IS DISTINCT FROM $2::date`,
+        [org.id, day]
+      );
+      if (!claim2.rowCount) continue;
+      if (!r.sales && !r.spendMinor) continue;
+      sent += (await sendPushToOrg(ctx, org.id, reportPayload(slot, r, day))).sent;
+    } catch (e) {
+      ctx.log.warn({ err: String(e).slice(0, 200), orgId: row.id }, "resumo do dia n\xE3o enviado");
+    }
+  }
+  return sent;
+}
+var LOW_BALANCE_ALERT = "ad_balance_low";
+async function runBalanceCheck(ctx) {
+  const rows = await ctx.db.query(
+    `SELECT ${ORG_COLS}, o.notify_low_balance_at, o.low_balance_state, c.selected_ad_account_id AS account
+       FROM organizations o JOIN meta_connections c ON c.org_id = o.id
+      WHERE o.notify_low_balance AND c.status = 'active' AND c.selected_ad_account_id IS NOT NULL`
+  );
+  let notices = 0;
+  for (const row of rows.rows) {
+    try {
+      if (planState(toOrg(row), ctx.now()).blocked) continue;
+      const conn = await getConnection(ctx, row.id);
+      if (!conn) continue;
+      const list2 = await adAccounts(ctx, row.id, conn).catch((e) => handleMetaError(ctx, row.id, e));
+      const bare = (v) => String(v ?? "").replace(/^act_/, "");
+      const acc = list2.find((x) => bare(x.account_id) === bare(row.account));
+      const funds = acc && accountFunds(acc);
+      if (!funds?.prepaid || funds.balanceMinor === null) {
+        if (acc && row.low_balance_state && !String(row.low_balance_state).startsWith(`${row.account}:`)) await resolveAlert(ctx.db, row.id, LOW_BALANCE_ALERT);
+        continue;
+      }
+      const currency = String(acc.currency ?? "BRL");
+      const left = BigInt(funds.balanceMinor);
+      const limit = parseAmount(String(row.notify_low_balance_at), currency, "major") ?? 0n;
+      const level = left <= 0n ? "empty" : left <= limit ? "low" : "ok";
+      const state = `${row.account}:${level}`;
+      const prev = row.low_balance_state;
+      if (prev === state) continue;
+      const claim2 = await ctx.db.query(
+        "UPDATE organizations SET low_balance_state = $2 WHERE id = $1 AND low_balance_state IS NOT DISTINCT FROM $3",
+        [row.id, state, prev]
+      );
+      if (!claim2.rowCount) continue;
+      if (prev) await resolveAlert(ctx.db, row.id, LOW_BALANCE_ALERT);
+      if (level === "ok") continue;
+      if (level === "empty" && !prev?.startsWith(`${row.account}:`)) continue;
+      if (level === "low" && prev === `${row.account}:empty`) continue;
+      const amount2 = formatMoney(left, currency);
+      const title2 = level === "empty" ? "O saldo dos an\xFAncios acabou" : `Saldo dos an\xFAncios acabando: ${amount2} \u26A0\uFE0F`;
+      const what = level === "empty" ? "Adicione saldo na Meta para os an\xFAncios voltarem a rodar." : "Adicione saldo na Meta para os an\xFAncios n\xE3o pararem.";
+      await raiseAlert(ctx.db, row.id, {
+        kind: LOW_BALANCE_ALERT,
+        severity: level === "empty" ? "critical" : "warning",
+        dedupKey: LOW_BALANCE_ALERT,
+        title: title2.replace(" \u26A0\uFE0F", ""),
+        detail: what
+      });
+      const push = { kind: "alert", title: title2, body: what, url: "/campanhas", tag: "ad-balance" };
+      await sendPushToOrg(ctx, row.id, { ...push, body: `${String(acc.name ?? "Conta de an\xFAncios")}: ${what.charAt(0).toLowerCase()}${what.slice(1)}` }, push);
+      notices++;
+    } catch (e) {
+      ctx.log.warn({ err: String(e).slice(0, 200), orgId: row.id }, "saldo da conta de an\xFAncios n\xE3o conferido");
+    }
+  }
+  return notices;
+}
+var TICK_MS = 15 * 6e4;
+function startAutoNotices(ctx) {
+  let timer;
+  let stopped = false;
+  let running = Promise.resolve();
+  let lastBalance = 0;
+  const tick = async () => {
+    const n = await runDayReports(ctx).catch((e) => {
+      ctx.log.warn({ err: String(e) }, "resumos do dia falharam");
+      return 0;
+    });
+    if (n) ctx.log.info({ n }, "resumos do dia enviados");
+    if (Date.now() - lastBalance > 29 * 6e4) {
+      lastBalance = Date.now();
+      const b = await runBalanceCheck(ctx).catch((e) => {
+        ctx.log.warn({ err: String(e) }, "confer\xEAncia de saldo falhou");
+        return 0;
+      });
+      if (b) ctx.log.info({ n: b }, "avisos de saldo baixo");
+    }
+  };
+  const schedule = (ms) => {
+    timer = setTimeout(() => {
+      running = tick().finally(() => {
+        if (!stopped) schedule(TICK_MS - Date.now() % TICK_MS + 1e3);
+      });
+    }, ms);
+  };
+  schedule(2e4);
+  return { stop: async () => {
+    stopped = true;
+    clearTimeout(timer);
+    await running;
+  } };
+}
+
+// src/notifications/style.ts
+var DEFAULT_SALE_TITLE = "Venda aprovada! \u{1F525}";
+async function getNotifyStyle(ctx, orgId) {
+  try {
+    const r = await ctx.db.query(
+      "SELECT notify_title, notify_label FROM organizations WHERE id = $1",
+      [orgId]
+    );
+    return { title: r.rows[0]?.notify_title || null, label: r.rows[0]?.notify_label || null };
+  } catch (e) {
+    if (e.code === "42703") return { title: null, label: null };
+    throw e;
+  }
+}
+function saleTexts(style, amount2, pixelName, provider) {
+  const title2 = style.title ?? DEFAULT_SALE_TITLE;
+  return {
+    title: title2,
+    body: `${amount2} \u2022 ${style.label ?? pixelName ?? provider}`,
+    privateBody: `${amount2} \u2022 ${style.label ?? provider}`
+  };
+}
+
+// src/notifications/routes.ts
+function deviceName(ua) {
+  const os3 = /iPhone/.test(ua) ? "iPhone" : /iPad/.test(ua) ? "iPad" : /Android/.test(ua) ? "Android" : /Windows/.test(ua) ? "Windows" : /Mac OS X|Macintosh/.test(ua) ? "Mac" : /Linux/.test(ua) ? "Linux" : "Dispositivo";
+  const browser = /EdgA?\//.test(ua) ? "Edge" : /SamsungBrowser/.test(ua) ? "Samsung Internet" : /OPR\//.test(ua) ? "Opera" : /Firefox|FxiOS/.test(ua) ? "Firefox" : /CriOS|Chrome\//.test(ua) ? "Chrome" : /Safari\//.test(ua) ? "Safari" : "navegador";
+  return `${os3} \xB7 ${browser}`;
+}
+function pushRoutes(app, ctx) {
+  app.get("/v1/push/config", async (req) => {
+    const a = auth(req);
+    const keys = await getVapidKeys(ctx);
+    const n = await ctx.db.query("SELECT count(*)::int AS n FROM push_subscriptions WHERE user_id = $1 AND org_id = $2", [a.user.id, a.org.id]);
+    return { vapidPublicKey: keys.publicKey, configured: true, subscriptions: n.rows[0]?.n ?? 0 };
+  });
+  app.get("/v1/push/devices", async (req) => {
+    const a = auth(req);
+    const r = await ctx.db.query(
+      `SELECT id, endpoint, user_agent, created_at, last_success_at FROM push_subscriptions
+        WHERE user_id = $1 AND org_id = $2 ORDER BY created_at DESC`,
+      [a.user.id, a.org.id]
+    );
+    return {
+      devices: r.rows.map((d) => ({
+        id: d.id,
+        name: deviceName(String(d.user_agent ?? "")),
+        createdAt: d.created_at,
+        lastSuccessAt: d.last_success_at,
+        // o painel compara com a inscrição deste navegador para mostrar "este dispositivo"
+        endpointHash: Buffer.from(String(d.endpoint)).toString("base64url").slice(-24)
+      }))
+    };
+  });
+  app.post("/v1/push/subscriptions", async (req) => {
+    const a = requireRole(req, "viewer");
+    const b = parse5(external_exports.object({
+      endpoint: external_exports.string().url().max(800).refine((u) => u.startsWith("https://"), "endpoint de push precisa ser https"),
+      keys: external_exports.object({ p256dh: external_exports.string().min(10).max(255), auth: external_exports.string().min(8).max(255) })
+    }), req.body);
+    await ctx.db.query(
+      `INSERT INTO push_subscriptions(user_id, org_id, endpoint, p256dh, auth, user_agent) VALUES ($1,$2,$3,$4,$5,$6)
+       ON CONFLICT (endpoint) DO UPDATE SET user_id = EXCLUDED.user_id, org_id = EXCLUDED.org_id, p256dh = EXCLUDED.p256dh,
+         auth = EXCLUDED.auth, user_agent = EXCLUDED.user_agent`,
+      [a.user.id, a.org.id, b.endpoint, b.keys.p256dh, b.keys.auth, String(req.headers["user-agent"] ?? "").slice(0, 255)]
+    );
+    return { ok: true };
+  });
+  app.post("/v1/push/unsubscribe", async (req) => {
+    const a = auth(req);
+    const { endpoint } = parse5(external_exports.object({ endpoint: external_exports.string().url().max(800) }), req.body);
+    await ctx.db.query("DELETE FROM push_subscriptions WHERE endpoint = $1 AND user_id = $2", [endpoint, a.user.id]);
+    return { ok: true };
+  });
+  app.delete("/v1/push/devices/:id", async (req) => {
+    const a = auth(req);
+    const { id } = parse5(external_exports.object({ id: external_exports.string().uuid() }), req.params);
+    const r = await ctx.db.query("DELETE FROM push_subscriptions WHERE id = $1 AND user_id = $2", [id, a.user.id]);
+    return { ok: (r.rowCount ?? 0) > 0 };
+  });
+  app.post("/v1/push/test", async (req) => {
+    const a = requireRole(req, "viewer");
+    const t = saleTexts(await getNotifyStyle(ctx, a.org.id), "R$ 197,00", "teste", "teste");
+    return sendPushToUser(ctx, a.user.id, a.org.id, {
+      kind: "test",
+      title: `${t.title} (teste)`,
+      body: t.body,
+      url: "/",
+      tag: `test-${Date.now()}`
+    });
+  });
+  const autoNotices = async (orgId) => {
+    const r = await ctx.db.query("SELECT notify_midday, notify_night, notify_low_balance, notify_low_balance_at FROM organizations WHERE id = $1", [orgId]);
+    const o = r.rows[0];
+    return { midday: o.notify_midday, night: o.notify_night, lowBalance: o.notify_low_balance, lowBalanceAt: Number(o.notify_low_balance_at) };
+  };
+  app.get("/v1/push/auto", async (req) => autoNotices(auth(req).org.id));
+  app.put("/v1/push/auto", async (req) => {
+    const a = requireRole(req, "admin");
+    const b = parse5(external_exports.object({
+      midday: external_exports.boolean().optional(),
+      night: external_exports.boolean().optional(),
+      lowBalance: external_exports.boolean().optional(),
+      lowBalanceAt: external_exports.number().int().min(1).max(1e6).optional()
+    }), req.body);
+    await ctx.db.query(
+      `UPDATE organizations SET notify_midday = COALESCE($2, notify_midday), notify_night = COALESCE($3, notify_night),
+              notify_low_balance = COALESCE($4, notify_low_balance), notify_low_balance_at = COALESCE($5, notify_low_balance_at),
+              low_balance_state = CASE WHEN $4 = false THEN NULL ELSE low_balance_state END, updated_at = now() WHERE id = $1`,
+      [a.org.id, b.midday ?? null, b.night ?? null, b.lowBalance ?? null, b.lowBalanceAt ?? null]
+    );
+    if (b.lowBalance === false) await resolveAlert(ctx.db, a.org.id, LOW_BALANCE_ALERT);
+    return autoNotices(a.org.id);
+  });
+  app.post("/v1/push/report-now", async (req) => {
+    const a = requireRole(req, "viewer");
+    await hit(ctx.db, `report-now:${a.user.id}`, 10, 3600);
+    const p = reportPayload("midday", await dayResult(ctx, a.org), localDate(ctx.now(), a.org.timezone));
+    return sendPushToUser(ctx, a.user.id, a.org.id, { ...p, tag: `report-now-${Date.now()}` });
+  });
+  app.get("/v1/push/style", async (req) => {
+    const a = auth(req);
+    return getNotifyStyle(ctx, a.org.id);
+  });
+  app.put("/v1/push/style", async (req) => {
+    const a = requireRole(req, "admin");
+    const body = parse5(external_exports.object({
+      title: external_exports.string().trim().max(60).nullable().optional(),
+      label: external_exports.string().trim().max(60).nullable().optional()
+    }), req.body);
+    await ctx.db.query(
+      "UPDATE organizations SET notify_title = $2, notify_label = $3, updated_at = now() WHERE id = $1",
+      [a.org.id, body.title || null, body.label || null]
+    );
+    return getNotifyStyle(ctx, a.org.id);
+  });
+}
+
+// src/auth/totp.ts
+import { createHmac as createHmac2, randomBytes as randomBytes2, timingSafeEqual } from "node:crypto";
+var ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+var STEP = 30;
+function base32Encode(buf) {
+  let bits = 0, value = 0, out = "";
+  for (const byte of buf) {
+    value = value << 8 | byte;
+    bits += 8;
+    while (bits >= 5) {
+      out += ALPHABET[value >>> bits - 5 & 31];
+      bits -= 5;
+    }
+  }
+  if (bits > 0) out += ALPHABET[value << 5 - bits & 31];
+  return out;
+}
+function base32Decode(s) {
+  const clean2 = s.toUpperCase().replace(/[\s=-]/g, "");
+  let bits = 0, value = 0;
+  const out = [];
+  for (const ch of clean2) {
+    const idx = ALPHABET.indexOf(ch);
+    if (idx < 0) throw new Error("segredo base32 inv\xE1lido");
+    value = value << 5 | idx;
+    bits += 5;
+    if (bits >= 8) {
+      out.push(value >>> bits - 8 & 255);
+      bits -= 8;
+    }
+  }
+  return Buffer.from(out);
+}
+var generateSecret = () => base32Encode(randomBytes2(20));
+function hotp(secret, counter) {
+  const msg2 = Buffer.alloc(8);
+  msg2.writeBigUInt64BE(BigInt(counter));
+  const h = createHmac2("sha1", base32Decode(secret)).update(msg2).digest();
+  const off = h[h.length - 1] & 15;
+  const bin = (h[off] & 127) << 24 | h[off + 1] << 16 | h[off + 2] << 8 | h[off + 3];
+  return String(bin % 1e6).padStart(6, "0");
+}
+var counterAt = (now) => Math.floor(now.getTime() / 1e3 / STEP);
+function verifyTotp(secret, code2, now, lastCounter) {
+  const c = code2.replace(/\s/g, "");
+  if (!/^\d{6}$/.test(c)) return null;
+  const cur = counterAt(now);
+  for (const counter of [cur - 1, cur, cur + 1]) {
+    if (lastCounter !== null && counter <= lastCounter) continue;
+    const expected = hotp(secret, counter);
+    if (timingSafeEqual(Buffer.from(expected), Buffer.from(c))) return counter;
+  }
+  return null;
+}
+function otpauthUrl(secret, account, issuer = "PayTracking") {
+  const label = encodeURIComponent(`${issuer}:${account}`);
+  return `otpauth://totp/${label}?secret=${secret}&issuer=${encodeURIComponent(issuer)}&algorithm=SHA1&digits=6&period=${STEP}`;
+}
+function generateRecoveryCodes(n = 10) {
+  return Array.from({ length: n }, () => {
+    const s = base32Encode(randomBytes2(5)).toLowerCase().slice(0, 8);
+    return `${s.slice(0, 4)}-${s.slice(4)}`;
+  });
+}
+var normalizeRecoveryCode = (code2) => code2.toLowerCase().replace(/[^a-z2-7]/g, "");
+
+// src/auth/two-factor.ts
+var CHALLENGE_TTL_MS = 5 * 6e4;
+var code = external_exports.string().trim().regex(/^\d{3}\s?\d{3}$/, "C\xF3digo de 6 d\xEDgitos inv\xE1lido.");
+async function loadUser(ctx, userId) {
+  const r = await ctx.db.query(
+    `SELECT email, totp_secret_enc, totp_pending_enc, totp_enabled_at, totp_last_counter::text, totp_recovery_hashes
+       FROM users WHERE id = $1`,
+    [userId]
+  );
+  if (!r.rows[0]) throw unauthorized();
+  return r.rows[0];
+}
+async function checkTotp(ctx, userId, row, input2) {
+  if (!row.totp_secret_enc) return false;
+  const last = row.totp_last_counter === null ? null : Number(row.totp_last_counter);
+  const counter = verifyTotp(ctx.box.decrypt(row.totp_secret_enc), input2, ctx.now(), last);
+  if (counter === null) return false;
+  const u = await ctx.db.query(
+    "UPDATE users SET totp_last_counter = $2 WHERE id = $1 AND (totp_last_counter IS NULL OR totp_last_counter < $2)",
+    [userId, counter]
+  );
+  return (u.rowCount ?? 0) > 0;
+}
+var recoveryKey = null;
+function recoveryHash(ctx, userId, code2) {
+  if (recoveryKey?.src !== ctx.config.ENCRYPTION_KEY) {
+    recoveryKey = { src: ctx.config.ENCRYPTION_KEY, key: Buffer.from(hkdfSync("sha256", Buffer.from(ctx.config.ENCRYPTION_KEY, "base64"), Buffer.alloc(0), "pt-2fa-recovery-v1", 32)) };
+  }
+  return createHmac3("sha256", recoveryKey.key).update(`${userId}:${normalizeRecoveryCode(code2)}`).digest("hex");
+}
+async function useRecoveryCode(ctx, userId, input2) {
+  const norm = normalizeRecoveryCode(input2);
+  if (norm.length !== 8) return false;
+  const u = await ctx.db.query(
+    `UPDATE users SET totp_recovery_hashes = array_remove(array_remove(totp_recovery_hashes, $2), $3)
+      WHERE id = $1 AND ($2 = ANY(totp_recovery_hashes) OR $3 = ANY(totp_recovery_hashes))`,
+    [userId, recoveryHash(ctx, userId, norm), sha256Hex(norm)]
+  );
+  return (u.rowCount ?? 0) > 0;
+}
+var hashCodes = (ctx, userId, codes) => codes.map((c) => recoveryHash(ctx, userId, c));
+function issueChallenge(ctx, userId) {
+  return ctx.box.encrypt(JSON.stringify({ t: "2fa", uid: userId, exp: ctx.now().getTime() + CHALLENGE_TTL_MS, n: randomBytes3(8).toString("hex") }));
+}
+function readChallenge(ctx, challenge) {
+  try {
+    const c = JSON.parse(ctx.box.decrypt(challenge));
+    if (c.t === "2fa" && typeof c.uid === "string" && typeof c.exp === "number" && c.exp > ctx.now().getTime()) return c.uid;
+  } catch {
+  }
+  throw badRequest("A verifica\xE7\xE3o expirou. Entre com e-mail e senha de novo.");
+}
+async function hasTwoFactor(ctx, userId) {
+  const r = await ctx.db.query("SELECT 1 FROM users WHERE id = $1 AND totp_enabled_at IS NOT NULL", [userId]);
+  return !!r.rowCount;
+}
+async function securityAlert(ctx, req, to, what) {
+  const when = ctx.now().toLocaleString("pt-BR", { timeZone: "America/Sao_Paulo" });
+  const device = deviceName(String(req.headers["user-agent"] ?? ""));
+  await ctx.mailer.send({
+    to,
+    subject: `Alerta de seguran\xE7a: ${what} \u2014 PayTracking`,
+    text: `${what} na sua conta PayTracking.
+
+Quando: ${when} (hor\xE1rio de Bras\xEDlia)
+IP: ${clientIp(req)}
+Dispositivo: ${device}
+
+Foi voc\xEA? Ent\xE3o est\xE1 tudo certo. Se n\xE3o foi, troque sua senha agora e encerre as outras sess\xF5es em Configura\xE7\xF5es \u2192 Seguran\xE7a: ${ctx.config.APP_URL}/configuracoes?aba=seguranca`
+  }).catch((e) => ctx.log.error({ err: String(e) }, "falha ao enviar alerta de seguran\xE7a"));
+}
+function twoFactorRoutes(app, ctx) {
+  const secure = ctx.config.isProd;
+  app.post("/v1/auth/login/2fa", async (req, reply) => {
+    await hit(ctx.db, `2fa:ip:${clientIp(req)}`, 30, 900);
+    const body = parse5(external_exports.object({
+      challenge: external_exports.string().min(20).max(2e3),
+      code: code.optional(),
+      recoveryCode: external_exports.string().trim().min(8).max(20).optional()
+    }).refine((b) => !!b.code !== !!b.recoveryCode, "Informe o c\xF3digo do app ou um c\xF3digo de recupera\xE7\xE3o."), req.body);
+    const userId = readChallenge(ctx, body.challenge);
+    const bucket = `2fa:user:${userId}`;
+    await hit(ctx.db, bucket, 6, 900);
+    const row = await loadUser(ctx, userId);
+    if (!row.totp_enabled_at) throw badRequest("A verifica\xE7\xE3o expirou. Entre com e-mail e senha de novo.");
+    const ok = body.code ? await checkTotp(ctx, userId, row, body.code) : await useRecoveryCode(ctx, userId, body.recoveryCode);
+    if (!ok) await ctx.db.query(`INSERT INTO audit_log(user_id, action, ip) VALUES ($1, 'auth.2fa_failed', $2)`, [userId, clientIp(req) || null]);
+    if (!ok) throw unauthorized(body.code ? "C\xF3digo incorreto ou j\xE1 usado. Confira o hor\xE1rio do celular e use o c\xF3digo atual." : "C\xF3digo de recupera\xE7\xE3o inv\xE1lido ou j\xE1 usado.");
+    await clear(ctx.db, bucket);
+    const s = await createSession(ctx, userId, { ip: clientIp(req), ua: req.headers["user-agent"] });
+    setSessionCookie(reply, s.token, s.expires, secure);
+    if (body.recoveryCode) {
+      const left = (await loadUser(ctx, userId)).totp_recovery_hashes.length;
+      await ctx.db.query(`INSERT INTO audit_log(user_id, action, metadata, ip) VALUES ($1, 'auth.2fa_recovery_used', $2, $3)`, [userId, { left }, clientIp(req) || null]);
+      await securityAlert(ctx, req, row.email, `Um c\xF3digo de recupera\xE7\xE3o foi usado para entrar (restam ${left})`);
+      return { ok: true, recoveryCodesLeft: left };
+    }
+    return { ok: true };
+  });
+  app.get("/v1/auth/2fa", async (req) => {
+    const a = auth(req);
+    const row = await loadUser(ctx, a.user.id);
+    return { enabled: !!row.totp_enabled_at, enabledAt: row.totp_enabled_at, recoveryCodesLeft: row.totp_recovery_hashes.length };
+  });
+  app.post("/v1/auth/2fa/setup", async (req) => {
+    const a = auth(req);
+    await hit(ctx.db, `2fa-setup:user:${a.user.id}`, 10, 3600);
+    const row = await loadUser(ctx, a.user.id);
+    if (row.totp_enabled_at) throw badRequest("A verifica\xE7\xE3o em duas etapas j\xE1 est\xE1 ativa.");
+    const secret = generateSecret();
+    await ctx.db.query("UPDATE users SET totp_pending_enc = $2 WHERE id = $1", [a.user.id, ctx.box.encrypt(secret)]);
+    return { secret, otpauthUrl: otpauthUrl(secret, row.email) };
+  });
+  app.post("/v1/auth/2fa/enable", async (req) => {
+    const a = auth(req);
+    await hit(ctx.db, `2fa-manage:user:${a.user.id}`, 10, 900);
+    const body = parse5(external_exports.object({ code }), req.body);
+    const row = await loadUser(ctx, a.user.id);
+    if (row.totp_enabled_at) throw badRequest("A verifica\xE7\xE3o em duas etapas j\xE1 est\xE1 ativa.");
+    if (!row.totp_pending_enc) throw badRequest("Comece pela leitura do QR code.");
+    const secret = ctx.box.decrypt(row.totp_pending_enc);
+    const counter = verifyTotp(secret, body.code, ctx.now(), null);
+    if (counter === null) throw badRequest("C\xF3digo incorreto. Confira se o hor\xE1rio do celular est\xE1 autom\xE1tico e tente o c\xF3digo atual.");
+    const codes = generateRecoveryCodes();
+    await ctx.db.query(
+      `UPDATE users SET totp_secret_enc = $2, totp_pending_enc = NULL, totp_enabled_at = now(), totp_last_counter = $3,
+              totp_recovery_hashes = $4 WHERE id = $1`,
+      [a.user.id, row.totp_pending_enc, counter, hashCodes(ctx, a.user.id, codes)]
+    );
+    const revoked = await revokeSessions(ctx, a.user.id, a.sessionId);
+    await ctx.db.query(`INSERT INTO audit_log(org_id, user_id, action) VALUES ($1, $2, 'auth.2fa_enabled')`, [a.org.id, a.user.id]);
+    await securityAlert(ctx, req, row.email, "A verifica\xE7\xE3o em duas etapas foi ativada");
+    return { ok: true, recoveryCodes: codes, revokedSessions: revoked };
+  });
+  app.post("/v1/auth/2fa/disable", async (req) => {
+    const a = auth(req);
+    await hit(ctx.db, `2fa-manage:user:${a.user.id}`, 10, 900);
+    const body = parse5(external_exports.object({ password: external_exports.string().min(1).max(200), code: external_exports.string().trim().min(6).max(20) }), req.body);
+    const pw = await ctx.db.query("SELECT password_hash FROM users WHERE id = $1", [a.user.id]);
+    if (!await verifyPassword(body.password, pw.rows[0]?.password_hash ?? "")) throw badRequest("Senha incorreta.");
+    const row = await loadUser(ctx, a.user.id);
+    if (!row.totp_enabled_at) return { ok: true };
+    const ok = /^\d{3}\s?\d{3}$/.test(body.code) ? await checkTotp(ctx, a.user.id, row, body.code) : await useRecoveryCode(ctx, a.user.id, body.code);
+    if (!ok) throw badRequest("C\xF3digo incorreto ou j\xE1 usado.");
+    await ctx.db.query(
+      `UPDATE users SET totp_secret_enc = NULL, totp_pending_enc = NULL, totp_enabled_at = NULL, totp_last_counter = NULL,
+              totp_recovery_hashes = '{}' WHERE id = $1`,
+      [a.user.id]
+    );
+    const revoked = await revokeSessions(ctx, a.user.id, a.sessionId);
+    await ctx.db.query(`INSERT INTO audit_log(org_id, user_id, action) VALUES ($1, $2, 'auth.2fa_disabled')`, [a.org.id, a.user.id]);
+    await securityAlert(ctx, req, row.email, "A verifica\xE7\xE3o em duas etapas foi desativada");
+    return { ok: true, revokedSessions: revoked };
+  });
+  app.post("/v1/auth/2fa/recovery-codes", async (req) => {
+    const a = auth(req);
+    await hit(ctx.db, `2fa-manage:user:${a.user.id}`, 10, 900);
+    const body = parse5(external_exports.object({ code }), req.body);
+    const row = await loadUser(ctx, a.user.id);
+    if (!row.totp_enabled_at) throw badRequest("Ative a verifica\xE7\xE3o em duas etapas primeiro.");
+    if (!await checkTotp(ctx, a.user.id, row, body.code)) throw badRequest("C\xF3digo incorreto ou j\xE1 usado.");
+    const codes = generateRecoveryCodes();
+    await ctx.db.query("UPDATE users SET totp_recovery_hashes = $2 WHERE id = $1", [a.user.id, hashCodes(ctx, a.user.id, codes)]);
+    await ctx.db.query(`INSERT INTO audit_log(org_id, user_id, action) VALUES ($1, $2, 'auth.2fa_recovery_regenerated')`, [a.org.id, a.user.id]);
+    return { ok: true, recoveryCodes: codes };
+  });
 }
 
 // src/platform/source.ts
@@ -95531,7 +96675,7 @@ function pixelRoutes(app, ctx) {
 }
 
 // ../../packages/gateways/src/util.ts
-import { createHmac as createHmac3, timingSafeEqual as timingSafeEqual2 } from "node:crypto";
+import { createHmac as createHmac4, timingSafeEqual as timingSafeEqual2 } from "node:crypto";
 var isObj = (v) => !!v && typeof v === "object" && !Array.isArray(v);
 var obj = (v) => isObj(v) ? v : {};
 function pick2(o, keys) {
@@ -95553,7 +96697,7 @@ function safeEqual(a, b) {
   const bb = Buffer.from(b);
   return ba.length === bb.length && timingSafeEqual2(ba, bb);
 }
-var hmacHex = (algo, body, secret) => createHmac3(algo, secret).update(body, "utf8").digest("hex");
+var hmacHex = (algo, body, secret) => createHmac4(algo, secret).update(body, "utf8").digest("hex");
 function currencyOr(raw, fallback) {
   return normalizeCurrency(raw) ?? fallback;
 }
@@ -95707,7 +96851,7 @@ var cakto = {
 };
 
 // ../../packages/gateways/src/adapters/checkout.ts
-import { createHmac as createHmac4 } from "node:crypto";
+import { createHmac as createHmac5 } from "node:crypto";
 var STATUS_KEYS = ["status", "payment_status", "paymentStatus", "transaction_status", "situacao", "state", "order_status", "purchase_status", "paymentState"];
 var STATUS_OBJECTS = ["payment", "transaction", "order", "charge", "sale", "pix"];
 var SERVER_EVENTS = ["Lead", "ViewContent", "AddToCart", "AddPaymentInfo", "PageView"];
@@ -95768,7 +96912,7 @@ function extractProductIds(body) {
 }
 function signCheckoutBody(rawBody, secret, timestamp) {
   const base2 = timestamp ? `${timestamp}.${rawBody}` : rawBody;
-  return "sha256=" + createHmac4("sha256", secret).update(base2, "utf8").digest("hex");
+  return "sha256=" + createHmac5("sha256", secret).update(base2, "utf8").digest("hex");
 }
 var checkout = {
   provider: "checkout",
@@ -97216,447 +98360,6 @@ async function requeue(ctx, orgId, filter) {
   return r.rowCount ?? 0;
 }
 
-// src/fx/service.ts
-var LOOKBACK_DAYS = 10;
-async function refreshRates(ctx) {
-  let stored = 0;
-  const sources = [];
-  let date5 = localDate(ctx.now(), "UTC");
-  try {
-    const r = await ctx.fetch("https://api.frankfurter.dev/v1/latest?base=EUR", { signal: AbortSignal.timeout(1e4) });
-    if (r.ok) {
-      const j = await r.json();
-      date5 = j.date;
-      for (const [quote, rate] of Object.entries(j.rates)) stored += await storeRate(ctx.db, j.date, "EUR", quote, rate, "ecb-frankfurter");
-      stored += await storeRate(ctx.db, j.date, "EUR", "EUR", 1, "identity");
-      sources.push("ecb-frankfurter");
-    }
-  } catch (e) {
-    ctx.log.warn({ err: String(e) }, "Frankfurter indispon\xEDvel");
-  }
-  try {
-    const r = await ctx.fetch("https://open.er-api.com/v6/latest/EUR", { signal: AbortSignal.timeout(1e4) });
-    if (r.ok) {
-      const j = await r.json();
-      if (j.result === "success") {
-        const d = new Date(j.time_last_update_unix * 1e3).toISOString().slice(0, 10);
-        for (const [quote, rate] of Object.entries(j.rates)) {
-          stored += await storeRate(ctx.db, d, "EUR", quote, rate, "open-er-api", false);
-        }
-        sources.push("open-er-api");
-      }
-    }
-  } catch (e) {
-    ctx.log.warn({ err: String(e) }, "open.er-api indispon\xEDvel");
-  }
-  return { date: date5, stored, sources };
-}
-async function storeRate(db, date5, base2, quote, rate, source, overwrite = true) {
-  if (!/^[A-Z]{3}$/.test(quote) || !(rate > 0)) return 0;
-  const r = await db.query(
-    `INSERT INTO fx_rates(rate_date, base, quote, rate, source) VALUES ($1, $2, $3, $4, $5)
-     ON CONFLICT (rate_date, base, quote) DO ${overwrite ? "UPDATE SET rate = EXCLUDED.rate, source = EXCLUDED.source, fetched_at = now()" : "NOTHING"}`,
-    [date5, base2, quote, rate.toFixed(8), source]
-  );
-  return r.rowCount ?? 0;
-}
-var recentHistoryFetch = /* @__PURE__ */ new Map();
-async function ensureFxRates(ctx, currencies, since, until) {
-  const list2 = [...new Set(currencies.map((c) => String(c ?? "").trim().toUpperCase()).filter((c) => /^[A-Z]{3}$/.test(c) && c !== "EUR"))];
-  if (!list2.length) return;
-  const covered = await ctx.db.query(
-    `SELECT quote FROM fx_rates WHERE base = 'EUR' AND quote = ANY($1) AND rate_date BETWEEN ($2::date - $3::int) AND $2::date GROUP BY quote`,
-    [list2, since, LOOKBACK_DAYS]
-  );
-  const have = new Set(covered.rows.map((r) => r.quote));
-  const missing = list2.filter((c) => !have.has(c));
-  if (!missing.length) return;
-  const key = `${missing.sort().join(",")}:${since}:${until}`;
-  const last = recentHistoryFetch.get(key) ?? 0;
-  if (Date.now() - last < 30 * 6e4) return;
-  recentHistoryFetch.set(key, Date.now());
-  const start = new Date(Date.parse(since) - LOOKBACK_DAYS * 864e5).toISOString().slice(0, 10);
-  try {
-    const r = await ctx.fetch(`https://api.frankfurter.dev/v1/${start}..${until}?base=EUR&symbols=${missing.join(",")}`, { signal: AbortSignal.timeout(1e4) });
-    if (!r.ok) {
-      ctx.log.warn({ status: r.status, missing }, "c\xE2mbio hist\xF3rico indispon\xEDvel");
-      return;
-    }
-    const j = await r.json();
-    let stored = 0;
-    for (const [date5, rates] of Object.entries(j.rates ?? {})) {
-      for (const [quote, rate] of Object.entries(rates)) stored += await storeRate(ctx.db, date5, "EUR", quote, rate, "ecb-frankfurter", false);
-    }
-    ctx.log.info({ missing, since: start, until, stored }, "c\xE2mbio hist\xF3rico gravado");
-  } catch (e) {
-    ctx.log.warn({ err: String(e), missing }, "c\xE2mbio hist\xF3rico falhou");
-  }
-}
-var FxTable = class _FxTable {
-  byQuote = /* @__PURE__ */ new Map();
-  /** Carrega as cotações do período, buscando o histórico que faltar (use nos relatórios). */
-  static async loadFor(ctx, currencies, since, until) {
-    await ensureFxRates(ctx, currencies, since, until);
-    return _FxTable.load(ctx.db, currencies, since, until);
-  }
-  static async load(db, currencies, since, until) {
-    const t = new _FxTable();
-    const list2 = [...new Set(currencies.filter((c) => c && c !== "EUR"))];
-    if (list2.length) {
-      const r = await db.query(
-        `SELECT rate_date::text AS date, quote, rate::text AS rate, source FROM fx_rates
-          WHERE base = 'EUR' AND quote = ANY($1) AND rate_date BETWEEN ($2::date - $4::int) AND $3::date
-          ORDER BY quote, rate_date`,
-        [list2, since, until, LOOKBACK_DAYS]
-      );
-      for (const row of r.rows) {
-        const arr = t.byQuote.get(row.quote) ?? [];
-        arr.push({ date: row.date, rate: row.rate, source: row.source });
-        t.byQuote.set(row.quote, arr);
-      }
-    }
-    return t;
-  }
-  /** Cotação EUR→currency válida na data (última até a data, dentro da janela). */
-  eurTo(currency, date5) {
-    if (currency === "EUR") return { rate: "1", date: date5, source: "identity" };
-    const arr = this.byQuote.get(currency);
-    if (!arr) return null;
-    let best = null;
-    for (const r of arr) if (r.date <= date5) best = r;
-    if (!best) return null;
-    const ageDays = (Date.parse(date5) - Date.parse(best.date)) / 864e5;
-    return ageDays <= LOOKBACK_DAYS ? best : null;
-  }
-  quote(from, to, date5) {
-    if (from === to) return { base: from, quote: to, rate: "1", rateDate: date5, source: "identity" };
-    const a = this.eurTo(from, date5);
-    const b = this.eurTo(to, date5);
-    if (!a || !b) return null;
-    return { base: from, quote: to, rate: crossRate(a.rate, b.rate), rateDate: a.date > b.date ? a.date : b.date, source: `${a.source}/${b.source}` };
-  }
-  convert(amountMinor, from, to, date5) {
-    return convertWithQuote(amountMinor, from, to, this.quote(from, to, date5));
-  }
-};
-
-// src/meta/client.ts
-import { createHmac as createHmac5 } from "node:crypto";
-var MetaApiError = class extends Error {
-  constructor(message, code2, httpStatus, fbtraceId) {
-    super(message);
-    this.code = code2;
-    this.httpStatus = httpStatus;
-    this.fbtraceId = fbtraceId;
-  }
-  code;
-  httpStatus;
-  fbtraceId;
-  get isTokenError() {
-    return this.code === 190 || this.code === 102;
-  }
-  get isRateLimit() {
-    return this.code !== null && [4, 17, 32, 613, 8e4, 80003, 80004].includes(this.code);
-  }
-  get isPermission() {
-    return this.code === 10 || this.code === 200 || this.code !== null && this.code >= 200 && this.code < 300;
-  }
-};
-var INSIGHT_FIELDS = "spend,impressions,clicks,inline_link_clicks,unique_inline_link_clicks,ctr,cpc,actions,action_values,account_currency";
-function extractPurchase(actions) {
-  const map3 = /* @__PURE__ */ new Map();
-  for (const a of Array.isArray(actions) ? actions : []) if (a?.action_type) map3.set(String(a.action_type), Number(a.value ?? 0));
-  for (const t of ["offsite_conversion.fb_pixel_purchase", "omni_purchase", "purchase", "web_in_store_purchase"]) {
-    if (map3.has(t)) return map3.get(t);
-  }
-  return 0;
-}
-function extractAction(actions, type) {
-  for (const a of Array.isArray(actions) ? actions : []) if (a?.action_type === type) return Number(a.value ?? 0);
-  return 0;
-}
-function metricsFromInsight(i) {
-  const x = i ?? {};
-  return {
-    spend: String(x.spend ?? "0"),
-    impressions: Number(x.impressions ?? 0),
-    clicks: Number(x.clicks ?? 0),
-    linkClicks: Number(x.inline_link_clicks ?? 0),
-    uniqueLinkClicks: Number(x.unique_inline_link_clicks ?? 0),
-    landingPageViews: extractAction(x.actions, "landing_page_view"),
-    purchases: extractPurchase(x.actions),
-    revenue: String(extractPurchase(x.action_values)),
-    ctr: Number(x.ctr ?? 0),
-    cpc: String(x.cpc ?? "0"),
-    currency: x.account_currency ? String(x.account_currency).toUpperCase() : null
-  };
-}
-var MetaClient = class {
-  constructor(ctx, token) {
-    this.ctx = ctx;
-    this.token = token;
-  }
-  ctx;
-  token;
-  get base() {
-    return `${this.ctx.config.META_GRAPH_BASE_URL}/${this.ctx.config.META_GRAPH_VERSION}`;
-  }
-  withProof(params) {
-    if (this.ctx.config.META_APP_SECRET) {
-      params.set("appsecret_proof", createHmac5("sha256", this.ctx.config.META_APP_SECRET).update(this.token).digest("hex"));
-    }
-  }
-  async request(method, urlOrPath, params = {}) {
-    const url2 = new URL(urlOrPath.startsWith("http") ? urlOrPath : this.base + urlOrPath);
-    const body = new URLSearchParams();
-    const target = method === "GET" ? url2.searchParams : body;
-    for (const [k, v] of Object.entries(params)) target.set(k, v);
-    if (!url2.searchParams.has("appsecret_proof")) this.withProof(method === "GET" ? url2.searchParams : body);
-    let res;
-    try {
-      res = await this.ctx.fetch(url2, {
-        method,
-        headers: { Authorization: `Bearer ${this.token}`, Accept: "application/json", ...method === "POST" ? { "Content-Type": "application/x-www-form-urlencoded" } : {} },
-        body: method === "POST" ? body : void 0,
-        signal: AbortSignal.timeout(2e4)
-      });
-    } catch (e) {
-      throw new MetaApiError(`Falha de conex\xE3o com a Meta: ${e.message}`, null, 0);
-    }
-    const json3 = await res.json().catch(() => ({}));
-    if (!res.ok || json3?.error) {
-      const err = json3?.error ?? {};
-      throw new MetaApiError(String(err.error_user_msg ?? err.message ?? `HTTP ${res.status}`), typeof err.code === "number" ? err.code : null, res.status, err.fbtrace_id);
-    }
-    return json3;
-  }
-  async getAll(path6, params, maxPages = 50) {
-    const first = await this.request("GET", path6, params);
-    const data = [...first.data ?? []];
-    let next = first.paging?.next;
-    for (let i = 0; next && i < maxPages; i++) {
-      const page2 = await this.request("GET", next);
-      data.push(...page2.data ?? []);
-      next = page2.paging?.next;
-    }
-    return data;
-  }
-  me() {
-    return this.request("GET", "/me", { fields: "id,name" });
-  }
-  /** GET/POST genéricos (usados pelas chamadas de teste da revisão do app). */
-  get(path6, params = {}) {
-    return this.request("GET", path6, params);
-  }
-  post(path6, params) {
-    return this.request("POST", path6, params);
-  }
-  async permissions() {
-    const r = await this.request("GET", "/me/permissions");
-    return (r.data ?? []).filter((p) => p.status === "granted").map((p) => String(p.permission));
-  }
-  adAccounts() {
-    return this.getAll("/me/adaccounts", { fields: "account_id,name,account_status,currency,timezone_name", limit: "200" });
-  }
-  /** Contas com os dados de saldo. Sem permissão para ler a cobrança, volta à lista simples (sem saldo). */
-  async adAccountsWithFunds() {
-    try {
-      return await this.getAll("/me/adaccounts", {
-        fields: "account_id,name,account_status,currency,timezone_name,is_prepay_account,balance,spend_cap,amount_spent,funding_source_details{type,display_string}",
-        limit: "200",
-        locale: "pt_BR"
-      });
-    } catch (e) {
-      if (e instanceof MetaApiError && !e.isTokenError && !e.isRateLimit && e.httpStatus !== 0) return this.adAccounts();
-      throw e;
-    }
-  }
-  /** Insights diários da conta (inclui campanhas excluídas/arquivadas — bate com o Gerenciador). */
-  accountInsightsDaily(accountId, since, until) {
-    return this.getAll(`/${accountId}/insights`, {
-      level: "account",
-      time_increment: "1",
-      fields: `${INSIGHT_FIELDS},date_start`,
-      time_range: JSON.stringify({ since, until }),
-      limit: "500"
-    });
-  }
-  campaigns(accountId, since, until) {
-    return this.getAll(`/${accountId}/campaigns`, {
-      fields: `id,name,status,effective_status,objective,daily_budget,lifetime_budget,insights.time_range(${JSON.stringify({ since, until })}){${INSIGHT_FIELDS}}`,
-      limit: "200"
-    });
-  }
-  adsets(accountId, since, until, campaignIds = []) {
-    const params = {
-      fields: `id,name,status,effective_status,campaign_id,campaign{name},daily_budget,lifetime_budget,insights.time_range(${JSON.stringify({ since, until })}){${INSIGHT_FIELDS}}`,
-      limit: "500"
-    };
-    if (campaignIds.length) params.filtering = JSON.stringify([{ field: "campaign.id", operator: "IN", value: campaignIds }]);
-    return this.getAll(`/${accountId}/adsets`, params);
-  }
-  /** Anúncios da conta, opcionalmente só de algumas campanhas ou conjuntos. */
-  ads(accountId, since, until, campaignIds = [], adsetIds = []) {
-    const params = {
-      fields: `id,name,status,effective_status,campaign_id,campaign{name},adset_id,adset{name},insights.time_range(${JSON.stringify({ since, until })}){${INSIGHT_FIELDS}}`,
-      limit: "500"
-    };
-    const filter = [
-      ...campaignIds.length ? [{ field: "campaign.id", operator: "IN", value: campaignIds }] : [],
-      ...adsetIds.length ? [{ field: "adset.id", operator: "IN", value: adsetIds }] : []
-    ];
-    if (filter.length) params.filtering = JSON.stringify(filter);
-    return this.getAll(`/${accountId}/ads`, params);
-  }
-  updateStatus(id, status) {
-    return this.request("POST", `/${id}`, { status });
-  }
-  /**
-   * Duplica campanha (com conjuntos e anúncios) ou conjunto (com anúncios), em ETAPAS: a Meta só aceita
-   * a "cópia completa" (deep_copy) num pedido só com até 3 itens — acima disso recusa, e era por isso que
-   * duplicar não funcionava em campanhas maiores. Aqui: copia o item de cima já ATIVO, depois cada filho
-   * apontando para a cópia (mantendo o status de origem: o que estava pausado continua pausado).
-   * Itens excluídos/arquivados não são copiados. Pode ser repetido quantas vezes quiser.
-   */
-  async duplicate(id, type) {
-    if (type === "ad") return this.duplicateAd(id);
-    const top = await this.request("POST", `/${id}/copies`, { status_option: "ACTIVE", deep_copy: "false" });
-    const newId = String(top?.copied_campaign_id ?? top?.copied_adset_id ?? top?.id ?? "");
-    if (!newId) throw new MetaApiError("A Meta n\xE3o devolveu o ID da c\xF3pia.", null, 0);
-    const live2 = (rows) => rows.filter((x) => !["DELETED", "ARCHIVED"].includes(String(x?.effective_status ?? x?.status ?? "").toUpperCase()));
-    const out = { newId, adsets: 0, ads: 0, failed: 0, firstError: null };
-    const fail = (e) => {
-      out.failed++;
-      out.firstError ??= e.message;
-    };
-    const copyAds = async (fromAdset, toAdset) => {
-      const ads = live2(await this.getAll(`/${fromAdset}/ads`, { fields: "id,effective_status", limit: "200" }, 5));
-      for (const ad of ads) {
-        try {
-          await this.request("POST", `/${ad.id}/copies`, { adset_id: toAdset, status_option: "INHERITED_FROM_SOURCE" });
-          out.ads++;
-        } catch (e) {
-          try {
-            await this.adFromSameCreative(String(ad.id), toAdset);
-            out.ads++;
-          } catch (e2) {
-            fail(e2 instanceof MetaApiError && e2.httpStatus > 0 ? e2 : e);
-          }
-        }
-      }
-    };
-    if (type === "adset") {
-      await copyAds(id, newId);
-      return out;
-    }
-    const adsets = live2(await this.getAll(`/${id}/adsets`, { fields: "id,effective_status", limit: "200" }, 5));
-    for (const s of adsets) {
-      try {
-        const r = await this.request("POST", `/${s.id}/copies`, { campaign_id: newId, deep_copy: "false", status_option: "INHERITED_FROM_SOURCE" });
-        const nid = String(r?.copied_adset_id ?? r?.id ?? "");
-        out.adsets++;
-        if (nid) await copyAds(String(s.id), nid);
-      } catch (e) {
-        fail(e);
-      }
-    }
-    return out;
-  }
-  /**
-   * Anúncio duplicado no MESMO conjunto, já ativo. Usa o mesmo criativo/post (curtidas e comentários
-   * continuam juntos). Se a Meta recusar a cópia direta (campos de criativo descontinuados), cria o
-   * anúncio reaproveitando o criativo.
-   */
-  async duplicateAd(id) {
-    const out = { newId: "", adsets: 0, ads: 0, failed: 0, firstError: null };
-    try {
-      const r = await this.request("POST", `/${id}/copies`, { status_option: "ACTIVE" });
-      out.newId = String(r?.copied_ad_id ?? r?.id ?? "");
-    } catch (e) {
-      const src = await this.request("GET", `/${id}`, { fields: "adset_id" });
-      const adset = String(src?.adset_id ?? "");
-      if (!adset) throw e;
-      try {
-        const r = await this.adFromSameCreative(id, adset, "ACTIVE");
-        out.newId = String(r?.id ?? "");
-      } catch (e2) {
-        throw e2 instanceof MetaApiError && e2.httpStatus > 0 ? e2 : e;
-      }
-    }
-    if (!out.newId) throw new MetaApiError("A Meta n\xE3o devolveu o ID da c\xF3pia.", null, 0);
-    out.ads = 1;
-    return out;
-  }
-  /** Anúncio novo no conjunto `toAdset` usando o criativo já existente do anúncio `adId` (mesmo nome + " - Cópia", mesmo status). */
-  async adFromSameCreative(adId, toAdset, forceStatus) {
-    const src = await this.request("GET", `/${adId}`, { fields: "name,status,account_id,creative{id},tracking_specs" });
-    const creativeId = src?.creative?.id;
-    const account = String(src?.account_id ?? "").replace(/\D+/g, "");
-    if (!creativeId || !account) throw new MetaApiError("N\xE3o foi poss\xEDvel ler o criativo do an\xFAncio original.", null, 0);
-    const params = {
-      name: `${String(src.name ?? "An\xFAncio").slice(0, 380)} - C\xF3pia`,
-      adset_id: toAdset,
-      creative: JSON.stringify({ creative_id: String(creativeId) }),
-      status: forceStatus ?? (String(src.status ?? "").toUpperCase() === "ACTIVE" ? "ACTIVE" : "PAUSED")
-    };
-    if (Array.isArray(src.tracking_specs) && src.tracking_specs.length) params.tracking_specs = JSON.stringify(src.tracking_specs);
-    return this.request("POST", `/act_${account}/ads`, params);
-  }
-  /** Orçamento em unidade mínima da MOEDA DA CONTA (sem conversão — corrige P-25/P-27). */
-  updateBudget(id, field, amountMinor) {
-    return this.request("POST", `/${id}`, { [field]: amountMinor.toString() });
-  }
-};
-function metaAuthUrl(ctx, state, extraScopes = []) {
-  const p = new URLSearchParams({
-    client_id: ctx.config.META_APP_ID,
-    redirect_uri: metaRedirectUri(ctx),
-    state,
-    response_type: "code"
-  });
-  if (extraScopes.length) {
-    p.set("scope", [.../* @__PURE__ */ new Set(["ads_read", "ads_management", ...extraScopes])].join(","));
-    p.set("auth_type", "rerequest");
-  } else if (ctx.config.META_LOGIN_CONFIG_ID) p.set("config_id", ctx.config.META_LOGIN_CONFIG_ID);
-  else p.set("scope", "ads_read,ads_management");
-  return `https://www.facebook.com/${ctx.config.META_GRAPH_VERSION}/dialog/oauth?${p.toString()}`;
-}
-var metaRedirectUri = (ctx) => `${ctx.config.PUBLIC_API_URL}/v1/meta/callback`;
-async function exchangeCode(ctx, code2) {
-  const base2 = `${ctx.config.META_GRAPH_BASE_URL}/${ctx.config.META_GRAPH_VERSION}/oauth/access_token`;
-  const call = async (params) => {
-    const res = await ctx.fetch(`${base2}?${new URLSearchParams(params)}`, { signal: AbortSignal.timeout(2e4) });
-    const j = await res.json().catch(() => ({}));
-    if (!res.ok || j.error || !j.access_token) {
-      throw new MetaApiError(String(j?.error?.message ?? `HTTP ${res.status}`), j?.error?.code ?? null, res.status);
-    }
-    return j;
-  };
-  const short = await call({
-    client_id: ctx.config.META_APP_ID,
-    client_secret: ctx.config.META_APP_SECRET,
-    redirect_uri: metaRedirectUri(ctx),
-    code: code2
-  });
-  let long = short;
-  try {
-    long = await call({
-      grant_type: "fb_exchange_token",
-      client_id: ctx.config.META_APP_ID,
-      client_secret: ctx.config.META_APP_SECRET,
-      fb_exchange_token: short.access_token
-    });
-  } catch (e) {
-    ctx.log.warn({ err: String(e) }, "troca por token longo falhou; usando token curto");
-  }
-  const exp = Number(long.expires_in ?? 0);
-  return { token: long.access_token, expiresAt: exp > 0 ? new Date(ctx.now().getTime() + exp * 1e3) : null };
-}
-var normalizeAccountId = (id) => {
-  const t = id.trim();
-  return t.startsWith("act_") ? t : `act_${t.replace(/\D+/g, "")}`;
-};
-
 // src/meta/app-review.ts
 var REVIEW_SCOPES = ["ads_read", "ads_management", "pages_show_list", "pages_read_engagement"];
 var msg = (e) => (e instanceof MetaApiError ? `${e.message}${e.code ? ` (c\xF3digo ${e.code})` : ""}` : e.message).slice(0, 300);
@@ -97993,177 +98696,6 @@ var CrossAccountCopier = class {
     return nid;
   }
 };
-
-// src/meta/service.ts
-async function getConnection(ctx, orgId) {
-  const r = await ctx.db.query(
-    "SELECT access_token_enc, selected_ad_account_id, ad_account_currency, status, token_expires_at, scopes FROM meta_connections WHERE org_id = $1",
-    [orgId]
-  );
-  const row = r.rows[0];
-  if (!row) return null;
-  return {
-    client: new MetaClient(ctx, ctx.box.decrypt(row.access_token_enc)),
-    accountId: row.selected_ad_account_id,
-    accountCurrency: row.ad_account_currency?.trim() ?? null,
-    status: row.status,
-    expiresAt: row.token_expires_at,
-    scopes: row.scopes
-  };
-}
-async function handleMetaError(ctx, orgId, e) {
-  if (e instanceof MetaApiError && e.isTokenError) {
-    await ctx.db.query(`UPDATE meta_connections SET status = 'expired', last_error = $2, updated_at = now() WHERE org_id = $1`, [orgId, e.message]);
-    await raiseAlert(ctx.db, orgId, {
-      kind: "meta_token",
-      severity: "critical",
-      dedupKey: "meta_token",
-      title: "Conex\xE3o com o Facebook Ads expirou ou foi revogada",
-      detail: "Reconecte a conta em Integra\xE7\xF5es \u2192 Meta Ads."
-    });
-  } else if (e instanceof MetaApiError) {
-    await ctx.db.query("UPDATE meta_connections SET last_error = $2, updated_at = now() WHERE org_id = $1", [orgId, e.message]);
-  }
-  throw e;
-}
-var inflight = /* @__PURE__ */ new Map();
-var STALE_MAX_SEC = 24 * 3600;
-var PATCH_TTL_MS = 5 * 6e4;
-var patches = /* @__PURE__ */ new Map();
-var ENTITY_PREFIXES = ["campaign:", "adset:", "ad:"];
-var isEntityKey = (key) => ENTITY_PREFIXES.some((p) => key.startsWith(p));
-var ENTITY_SQL = `(cache_key LIKE 'campaign:%' OR cache_key LIKE 'adset:%' OR cache_key LIKE 'ad:%')`;
-function overlay(orgId, key, data, fresh) {
-  const list2 = patches.get(orgId);
-  if (!list2?.length || !isEntityKey(key) || !Array.isArray(data)) return data;
-  const now = Date.now();
-  const live2 = list2.filter((p) => now - p.at < PATCH_TTL_MS);
-  const out = data.map((row) => {
-    let r = row;
-    for (const p of live2) {
-      if (String(row.id) !== p.id) continue;
-      if (fresh && Object.entries(p.patch).every(([k, v]) => String(row[k] ?? "") === v)) {
-        p.at = 0;
-        continue;
-      }
-      r = { ...r, ...p.patch };
-    }
-    return r;
-  });
-  const keep = live2.filter((p) => p.at > 0);
-  if (keep.length) patches.set(orgId, keep);
-  else patches.delete(orgId);
-  return out;
-}
-async function patchEntity(ctx, orgId, id, patch) {
-  patches.set(orgId, [...(patches.get(orgId) ?? []).filter((p) => p.id !== id), { id, patch, at: Date.now() }]);
-  const r = await ctx.db.query(
-    `SELECT cache_key, data FROM meta_insights_cache WHERE org_id = $1 AND ${ENTITY_SQL}`,
-    [orgId]
-  );
-  for (const row of r.rows) {
-    if (!Array.isArray(row.data) || !row.data.some((x) => String(x?.id) === id)) continue;
-    const data = row.data.map((x) => String(x?.id) === id ? { ...x, ...patch } : x);
-    await ctx.db.query("UPDATE meta_insights_cache SET data = $3 WHERE org_id = $1 AND cache_key = $2", [orgId, row.cache_key, JSON.stringify(data)]);
-  }
-}
-async function invalidateEntities(ctx, orgId) {
-  await ctx.db.query(`DELETE FROM meta_insights_cache WHERE org_id = $1 AND ${ENTITY_SQL}`, [orgId]);
-  for (const k of inflight.keys()) if (ENTITY_PREFIXES.some((p) => k.startsWith(`${orgId}|${p}`))) inflight.delete(k);
-}
-var FRESH_MIN_SEC = 10;
-async function cached3(ctx, orgId, key, ttlSec, load, fresh = false) {
-  const r = await ctx.db.query(
-    "SELECT data, EXTRACT(EPOCH FROM (now() - fetched_at))::int AS age FROM meta_insights_cache WHERE org_id = $1 AND cache_key = $2",
-    [orgId, key]
-  );
-  const row = r.rows[0];
-  const refresh = () => {
-    const k = `${orgId}|${key}`;
-    let p = inflight.get(k);
-    if (!p) {
-      p = (async () => {
-        const data = overlay(orgId, key, await load(), true);
-        await ctx.db.query(
-          `INSERT INTO meta_insights_cache(org_id, cache_key, data) VALUES ($1, $2, $3)
-           ON CONFLICT (org_id, cache_key) DO UPDATE SET data = EXCLUDED.data, fetched_at = now()`,
-          [orgId, key, JSON.stringify(data)]
-        );
-        return data;
-      })().finally(() => inflight.delete(k));
-      inflight.set(k, p);
-    }
-    return p;
-  };
-  if (fresh && (!row || row.age >= FRESH_MIN_SEC)) return refresh();
-  if (row && row.age <= ttlSec) return overlay(orgId, key, row.data, false);
-  if (row && row.age <= STALE_MAX_SEC) {
-    refresh().catch((e) => handleMetaError(ctx, orgId, e).catch(() => ctx.log.warn({ err: String(e), key }, "atualiza\xE7\xE3o da Meta em segundo plano falhou")));
-    return overlay(orgId, key, row.data, false);
-  }
-  return refresh();
-}
-var ttlFor = (until) => until >= localDate(/* @__PURE__ */ new Date(), "UTC") ? 300 : 6 * 3600;
-async function accountDaily(ctx, orgId, since, until) {
-  const conn = await getConnection(ctx, orgId);
-  if (!conn || !conn.accountId || conn.status !== "active") return null;
-  try {
-    const rows = await cached3(ctx, orgId, `daily:${conn.accountId}:${since}:${until}`, ttlFor(until), () => conn.client.accountInsightsDaily(conn.accountId, since, until));
-    const days = rows.map((r) => ({ ...metricsFromInsight(r), date: String(r.date_start) }));
-    return { currency: days[0]?.currency ?? conn.accountCurrency ?? "BRL", days };
-  } catch (e) {
-    return handleMetaError(ctx, orgId, e);
-  }
-}
-async function entities(ctx, orgId, level, since, until, campaignIds = [], adsetIds = [], fresh = false) {
-  const conn = await getConnection(ctx, orgId);
-  if (!conn || !conn.accountId || conn.status !== "active") return null;
-  try {
-    const key = `${level}:${conn.accountId}:${since}:${until}:${campaignIds.join(",")}${adsetIds.length ? `:${adsetIds.join(",")}` : ""}`;
-    const raw = await cached3(ctx, orgId, key, Math.min(ttlFor(until), 120), () => level === "campaign" ? conn.client.campaigns(conn.accountId, since, until) : level === "adset" ? conn.client.adsets(conn.accountId, since, until, campaignIds) : conn.client.ads(conn.accountId, since, until, campaignIds, adsetIds), fresh);
-    const currency = conn.accountCurrency ?? "BRL";
-    const rows = raw.map((c) => ({
-      ...metricsFromInsight(c.insights?.data?.[0]),
-      currency,
-      id: String(c.id),
-      name: String(c.name ?? ""),
-      status: String(c.status ?? ""),
-      effectiveStatus: String(c.effective_status ?? c.status ?? ""),
-      objective: c.objective,
-      campaignId: c.campaign_id,
-      campaignName: c.campaign?.name,
-      adsetId: c.adset_id != null ? String(c.adset_id) : void 0,
-      adsetName: c.adset?.name,
-      dailyBudgetMinor: c.daily_budget != null ? String(c.daily_budget) : null,
-      lifetimeBudgetMinor: c.lifetime_budget != null ? String(c.lifetime_budget) : null
-    }));
-    return { currency, rows };
-  } catch (e) {
-    return handleMetaError(ctx, orgId, e);
-  }
-}
-var metaMoneyToMinor = (v, currency) => parseAmount(v, currency, "major") ?? 0n;
-var adAccounts = (ctx, orgId, conn) => cached3(ctx, orgId, "accounts", 0, () => conn.client.adAccountsWithFunds(), true);
-function accountFunds(x) {
-  if (x?.balance === void 0 && x?.spend_cap === void 0 && !x?.funding_source_details) return null;
-  const currency = String(x.currency ?? "BRL");
-  const text = String(x.funding_source_details?.display_string ?? "");
-  const stored = Number(x.funding_source_details?.type) === 20;
-  const prepaid = x.is_prepay_account === true || stored;
-  const minor = (v) => parseAmount(v, currency, "minor");
-  const found = prepaid && !text.includes("*") && (stored || /saldo|balance|fundos|funds/i.test(text)) ? /\d[\d.,\s\u00a0]*/.exec(text)?.[0].replace(/[\s\u00a0]/g, "").replace(/[.,]$/, "") : void 0;
-  const cap = minor(x.spend_cap) ?? 0n;
-  const left = cap - (minor(x.amount_spent) ?? 0n);
-  return {
-    prepaid,
-    balanceMinor: found ? parseAmount(found, currency, "major")?.toString() ?? null : null,
-    capLeftMinor: cap > 0n ? (left > 0n ? left : 0n).toString() : null,
-    owedMinor: prepaid ? null : minor(x.balance)?.toString() ?? null
-  };
-}
-async function invalidateCache(ctx, orgId) {
-  await ctx.db.query("DELETE FROM meta_insights_cache WHERE org_id = $1", [orgId]);
-}
 
 // src/meta/routes.ts
 var periodQuery = external_exports.object({
@@ -98530,342 +99062,6 @@ async function campaignReport(ctx, org, level, w, campaignIds = [], adsetIds = [
       tracked: { sales: acc[i].sales, revenueMinor: acc[i].revenue, unconverted: acc[i].unconverted, pending: acc[i].pending, pendingRevenueMinor: acc[i].pendingRevenue }
     }))
   });
-}
-
-// src/reports/dashboard.ts
-var empty = () => ({ count: 0, amountMinor: 0n, unconverted: 0, netMinor: 0n, netReported: 0 });
-async function salesBuckets(ctx, org, w, f, fx, column, statusFilter) {
-  const r = await ctx.db.query(
-    `SELECT to_char((${column} AT TIME ZONE $4)::date, 'YYYY-MM-DD') AS day, currency, count(*)::int AS n, COALESCE(sum(amount_minor), 0)::bigint AS amount,
-            COALESCE(sum(COALESCE(net_minor, amount_minor * (10000 - $7::int) / 10000)), 0)::bigint AS net, count(net_minor)::int AS net_reported
-       FROM payments
-      WHERE org_id = $1 AND ${column} >= $2 AND ${column} < $3 AND ${statusFilter}
-        AND ($5::uuid IS NULL OR pixel_id = $5) AND ($6::text IS NULL OR provider = $6)
-      GROUP BY 1, 2`,
-    [org.id, w.startUtc, w.endUtc, org.timezone, f.pixelId ?? null, f.provider ?? null, org.fee_estimate_bp ?? 0]
-  );
-  const total = empty();
-  const byDay = /* @__PURE__ */ new Map();
-  for (const row of r.rows) {
-    const day = row.day;
-    const b = byDay.get(day) ?? empty();
-    b.count += row.n;
-    total.count += row.n;
-    b.netReported += row.net_reported;
-    total.netReported += row.net_reported;
-    if (row.currency) {
-      const cur = String(row.currency).trim();
-      const c = fx.convert(BigInt(row.amount), cur, org.reporting_currency, day);
-      const cn = fx.convert(BigInt(row.net), cur, org.reporting_currency, day);
-      if (c.converted) {
-        b.amountMinor += c.amountMinor;
-        total.amountMinor += c.amountMinor;
-      } else {
-        b.unconverted += row.n;
-        total.unconverted += row.n;
-      }
-      if (cn.converted) {
-        b.netMinor += cn.amountMinor;
-        total.netMinor += cn.amountMinor;
-      }
-    }
-    byDay.set(day, b);
-  }
-  return { total, byDay };
-}
-async function salesBreakdown(ctx, org, w, f, fx) {
-  const r = await ctx.db.query(
-    `SELECT to_char((approved_at AT TIME ZONE $4)::date, 'YYYY-MM-DD') AS day, extract(hour FROM approved_at AT TIME ZONE $4)::int AS hour,
-            provider, currency, count(*)::int AS n, COALESCE(sum(amount_minor), 0)::bigint AS amount
-       FROM payments
-      WHERE org_id = $1 AND approved_at >= $2 AND approved_at < $3 AND status = 'approved'
-        AND ($5::uuid IS NULL OR pixel_id = $5) AND ($6::text IS NULL OR provider = $6)
-      GROUP BY 1, 2, 3, 4`,
-    [org.id, w.startUtc, w.endUtc, org.timezone, f.pixelId ?? null, f.provider ?? null]
-  );
-  const hourly = Array.from({ length: 24 }, (_, hour) => ({ hour, sales: 0, revenueMinor: 0n }));
-  const providers = /* @__PURE__ */ new Map();
-  for (const row of r.rows) {
-    const h = hourly[row.hour];
-    const pv = providers.get(row.provider) ?? { provider: String(row.provider), sales: 0, revenueMinor: 0n };
-    h.sales += row.n;
-    pv.sales += row.n;
-    if (row.currency) {
-      const c = fx.convert(BigInt(row.amount), String(row.currency).trim(), org.reporting_currency, row.day);
-      if (c.converted) {
-        h.revenueMinor += c.amountMinor;
-        pv.revenueMinor += c.amountMinor;
-      }
-    }
-    providers.set(pv.provider, pv);
-  }
-  return { hourly, byProvider: [...providers.values()].sort((a, b) => b.sales - a.sales || Number(b.revenueMinor - a.revenueMinor)) };
-}
-async function currenciesInUse(ctx, orgId) {
-  const r = await ctx.db.query("SELECT DISTINCT currency FROM payments WHERE org_id = $1 AND currency IS NOT NULL", [orgId]);
-  return r.rows.map((x) => String(x.currency).trim());
-}
-async function windowKpis(ctx, org, w, f, withMeta, breakdown = false) {
-  const meta3 = withMeta && !f.pixelId && !f.provider ? await accountDaily(ctx, org.id, w.since, w.until).catch(() => null) : null;
-  const fx = await FxTable.loadFor(ctx, [org.reporting_currency, ...await currenciesInUse(ctx, org.id), meta3?.currency ?? ""], w.since, w.until);
-  const confirmed = await salesBuckets(ctx, org, w, f, fx, "approved_at", `status = 'approved'`);
-  const reversed = await salesBuckets(ctx, org, w, f, fx, "reversed_at", `status IN ('refunded', 'chargeback') AND approved_at IS NOT NULL`);
-  const created = await ctx.db.query(
-    `SELECT status, count(*)::int AS n, COALESCE(sum(amount_minor), 0)::bigint AS amount, max(currency) AS any_currency, count(DISTINCT currency)::int AS currencies
-       FROM payments WHERE org_id = $1 AND created_at >= $2 AND created_at < $3
-        AND ($4::uuid IS NULL OR pixel_id = $4) AND ($5::text IS NULL OR provider = $5)
-      GROUP BY status`,
-    [org.id, w.startUtc, w.endUtc, f.pixelId ?? null, f.provider ?? null]
-  );
-  const byStatus = Object.fromEntries(created.rows.map((r) => [r.status, r.n]));
-  const createdTotal = created.rows.reduce((n, r) => n + r.n, 0);
-  const approvedLike = (byStatus.approved ?? 0) + (byStatus.refunded ?? 0) + (byStatus.chargeback ?? 0);
-  const pendingRow = created.rows.find((r) => r.status === "pending");
-  let spendMinor = 0n;
-  let metaPurchases = 0;
-  let metaRevenueMinor = 0n;
-  let linkClicks = 0;
-  let lpv = 0;
-  let spendUnconvertedDays = 0;
-  const spendByDay = /* @__PURE__ */ new Map();
-  if (meta3) {
-    for (const d of meta3.days) {
-      const s = fx.convert(metaMoneyToMinor(d.spend, meta3.currency), meta3.currency, org.reporting_currency, d.date);
-      const rv = fx.convert(metaMoneyToMinor(d.revenue, meta3.currency), meta3.currency, org.reporting_currency, d.date);
-      if (s.converted) {
-        spendMinor += s.amountMinor;
-        spendByDay.set(d.date, s.amountMinor);
-      } else spendUnconvertedDays++;
-      if (rv.converted) metaRevenueMinor += rv.amountMinor;
-      metaPurchases += d.purchases;
-      linkClicks += d.linkClicks;
-      lpv += d.landingPageViews;
-    }
-  }
-  const funnel = await ctx.db.query(
-    `SELECT event_name, sum(n)::int AS n FROM tracking_counts
-      WHERE org_id = $1 AND at >= $2 AND at < $3 AND ($4::uuid IS NULL OR pixel_id = $4)
-        AND event_name IN ('PageView', 'InitiateCheckout') GROUP BY event_name`,
-    [org.id, w.startUtc, w.endUtc, f.pixelId ?? null]
-  );
-  const ev = Object.fromEntries(funnel.rows.map((r) => [r.event_name, r.n]));
-  const revenue = confirmed.total.amountMinor;
-  const extra = breakdown ? await salesBreakdown(ctx, org, w, f, fx) : null;
-  const sales = confirmed.total.count;
-  return {
-    window: { since: w.since, until: w.until, days: w.days },
-    sales,
-    revenueMinor: revenue,
-    refunds: { count: reversed.total.count, amountMinor: reversed.total.amountMinor },
-    pending: { count: byStatus.pending ?? 0, amountMinor: pendingRow?.currencies === 1 ? BigInt(pendingRow.amount) : null, currency: pendingRow?.currencies === 1 ? String(pendingRow.any_currency).trim() : null },
-    canceledOrFailed: (byStatus.canceled ?? 0) + (byStatus.failed ?? 0),
-    paymentsCreated: createdTotal,
-    approvalRate: createdTotal ? approvedLike / createdTotal : null,
-    unconvertedSales: confirmed.total.unconverted,
-    averageTicketMinor: sales ? revenue / BigInt(sales) : null,
-    meta: meta3 ? { connected: true, accountCurrency: meta3.currency, spendMinor, purchases: metaPurchases, revenueMinor: metaRevenueMinor, linkClicks, landingPageViews: lpv, unconvertedDays: spendUnconvertedDays } : { connected: false },
-    cpaMinor: meta3 && sales ? spendMinor / BigInt(sales) : null,
-    roas: meta3 && spendMinor > 0n ? Number(revenue) / Number(spendMinor) : null,
-    netRevenueMinor: confirmed.total.netMinor,
-    netReportedSales: confirmed.total.netReported,
-    profitMinor: meta3 ? confirmed.total.netMinor - spendMinor : null,
-    funnel: { linkClicks: meta3 ? linkClicks : null, landingPageViews: meta3 ? lpv : null, pageViews: ev.PageView ?? 0, initiateCheckouts: ev.InitiateCheckout ?? 0, sales },
-    conversionRate: (ev.PageView ?? 0) > 0 ? sales / (ev.PageView ?? 1) : null,
-    series: eachDay(w.since, w.until).map((day) => ({
-      day,
-      sales: confirmed.byDay.get(day)?.count ?? 0,
-      revenueMinor: confirmed.byDay.get(day)?.amountMinor ?? 0n,
-      refundsMinor: reversed.byDay.get(day)?.amountMinor ?? 0n,
-      spendMinor: spendByDay.get(day) ?? (meta3 ? 0n : null)
-    })),
-    ...extra ?? {}
-  };
-}
-async function monthlyGoal(ctx, org) {
-  const month = reportWindow("this_month", org.timezone, { now: ctx.now() });
-  const fx = await FxTable.loadFor(ctx, [org.reporting_currency, ...await currenciesInUse(ctx, org.id)], month.since, month.until);
-  const b = await salesBuckets(ctx, org, month, {}, fx, "approved_at", `status = 'approved'`);
-  return { currency: org.reporting_currency, goalMinor: org.goal_monthly_minor, achievedMinor: b.total.amountMinor, sales: b.total.count };
-}
-async function lifetimeRevenue(ctx, org) {
-  const first = await ctx.db.query(`SELECT min(approved_at) AS at FROM payments WHERE org_id = $1 AND status = 'approved'`, [org.id]);
-  const start = first.rows[0]?.at;
-  if (!start) return { currency: org.reporting_currency, revenueMinor: 0n, sales: 0, unconverted: 0, since: null };
-  const end = new Date(ctx.now().getTime() + 6e4);
-  const local = (d) => new Intl.DateTimeFormat("en-CA", { timeZone: org.timezone, year: "numeric", month: "2-digit", day: "2-digit" }).format(d);
-  const w = { preset: "custom", timezone: org.timezone, since: local(start), until: local(end), startUtc: start, endUtc: end, days: 0 };
-  const fx = await FxTable.loadFor(ctx, [org.reporting_currency, ...await currenciesInUse(ctx, org.id)], w.since, w.until);
-  const b = await salesBuckets(ctx, org, w, {}, fx, "approved_at", `status = 'approved'`);
-  return { currency: org.reporting_currency, revenueMinor: b.total.amountMinor, sales: b.total.count, unconverted: b.total.unconverted, since: w.since };
-}
-async function businessSummary(ctx, org) {
-  const today = localDate(ctx.now(), org.timezone);
-  const weekday = ((/* @__PURE__ */ new Date(`${today}T12:00:00Z`)).getUTCDay() + 6) % 7;
-  const weekStart = addDays(today, -weekday);
-  const monthStart = today.slice(0, 8) + "01";
-  const lastMonthEnd = addDays(monthStart, -1);
-  const lastMonthStart = lastMonthEnd.slice(0, 8) + "01";
-  const elapsedInMonth = diffDays(monthStart, today);
-  const lastMonthSameDay = diffDays(addDays(lastMonthStart, elapsedInMonth), lastMonthEnd) < 0 ? lastMonthEnd : addDays(lastMonthStart, elapsedInMonth);
-  const prevWeekStart = addDays(weekStart, -7);
-  const since = prevWeekStart < lastMonthStart ? prevWeekStart : lastMonthStart;
-  const w = reportWindow("custom", org.timezone, { now: ctx.now(), since, until: today });
-  const meta3 = await accountDaily(ctx, org.id, since, today).catch(() => null);
-  const fx = await FxTable.loadFor(ctx, [org.reporting_currency, ...await currenciesInUse(ctx, org.id), meta3?.currency ?? ""], since, today);
-  const sales = await salesBuckets(ctx, org, w, {}, fx, "approved_at", `status = 'approved'`);
-  const spendByDay = /* @__PURE__ */ new Map();
-  for (const d of meta3?.days ?? []) {
-    const c = fx.convert(metaMoneyToMinor(d.spend, meta3.currency), meta3.currency, org.reporting_currency, d.date);
-    if (c.converted) spendByDay.set(d.date, c.amountMinor);
-  }
-  const sum = (from, to) => {
-    let n = 0;
-    let revenue = 0n;
-    let net8 = 0n;
-    let netReported = 0;
-    let spend = 0n;
-    for (const day of eachDay(from, to)) {
-      const b = sales.byDay.get(day);
-      if (b) {
-        n += b.count;
-        revenue += b.amountMinor;
-        net8 += b.netMinor;
-        netReported += b.netReported;
-      }
-      spend += spendByDay.get(day) ?? 0n;
-    }
-    return {
-      sales: n,
-      revenueMinor: revenue,
-      netRevenueMinor: net8,
-      netReportedSales: netReported,
-      spendMinor: meta3 ? spend : null,
-      // lucro = o que fica com você (líquido do gateway, ou bruto − taxa estimada) − gasto com anúncios
-      profitMinor: meta3 ? net8 - spend : null,
-      roas: meta3 && spend > 0n ? Number(revenue) / Number(spend) : null
-    };
-  };
-  const series = (from, to) => eachDay(from, to).map((day) => ({
-    day,
-    sales: sales.byDay.get(day)?.count ?? 0,
-    revenueMinor: sales.byDay.get(day)?.amountMinor ?? 0n,
-    netMinor: sales.byDay.get(day)?.netMinor ?? 0n,
-    refundsMinor: 0n,
-    spendMinor: meta3 ? spendByDay.get(day) ?? 0n : null
-  }));
-  return {
-    metaConnected: !!meta3,
-    feeEstimatePct: (org.fee_estimate_bp ?? 0) / 100,
-    day: { since: today, until: today, current: sum(today, today), previous: sum(addDays(today, -1), addDays(today, -1)), series: series(today, today) },
-    week: { since: weekStart, until: today, current: sum(weekStart, today), previous: sum(prevWeekStart, addDays(today, -7)), series: series(weekStart, today) },
-    month: { since: monthStart, until: today, current: sum(monthStart, today), previous: sum(lastMonthStart, lastMonthSameDay), series: series(monthStart, today) },
-    lastMonth: { since: lastMonthStart, until: lastMonthEnd, total: sum(lastMonthStart, lastMonthEnd) }
-  };
-}
-async function dashboard(ctx, org, q) {
-  const w = reportWindow(q.preset, org.timezone, { now: ctx.now(), since: q.since, until: q.until });
-  const filters = { pixelId: q.pixelId, provider: q.provider };
-  const [current, previous] = await Promise.all([
-    windowKpis(ctx, org, w, filters, true, true),
-    windowKpis(ctx, org, previousWindow(w), filters, true)
-  ]);
-  const fxToday = await FxTable.loadFor(ctx, [org.reporting_currency, ...await currenciesInUse(ctx, org.id)], reportWindow("this_month", org.timezone, { now: ctx.now() }).since, reportWindow("today", org.timezone, { now: ctx.now() }).until);
-  const today = await salesBuckets(ctx, org, reportWindow("today", org.timezone, { now: ctx.now() }), {}, fxToday, "approved_at", `status = 'approved'`);
-  const month = await salesBuckets(ctx, org, reportWindow("this_month", org.timezone, { now: ctx.now() }), {}, fxToday, "approved_at", `status = 'approved'`);
-  const capi = await ctx.db.query(
-    `SELECT status, sum(n)::int AS n FROM capi_counts WHERE org_id = $1 AND at >= $2 AND at < $3
-        AND ($4::uuid IS NULL OR pixel_id = $4) GROUP BY status`,
-    [org.id, w.startUtc, w.endUtc, q.pixelId ?? null]
-  );
-  const tracked = await ctx.db.query(
-    "SELECT COALESCE(sum(n), 0)::int AS n FROM tracking_counts WHERE org_id = $1 AND at >= $2 AND at < $3 AND ($4::uuid IS NULL OR pixel_id = $4)",
-    [org.id, w.startUtc, w.endUtc, q.pixelId ?? null]
-  );
-  const alerts = await ctx.db.query(`SELECT count(*)::int AS n FROM alerts WHERE org_id = $1 AND resolved_at IS NULL`, [org.id]);
-  return {
-    reportingCurrency: org.reporting_currency,
-    timezone: org.timezone,
-    current,
-    previous,
-    goals: {
-      daily: { goalMinor: org.goal_daily_minor, achievedMinor: today.total.amountMinor },
-      monthly: { goalMinor: org.goal_monthly_minor, achievedMinor: month.total.amountMinor }
-    },
-    events: {
-      received: tracked.rows[0]?.n ?? 0,
-      capi: Object.fromEntries(capi.rows.map((r) => [r.status, r.n]))
-    },
-    openAlerts: alerts.rows[0]?.n ?? 0
-  };
-}
-async function monthlySummary(ctx, org, months = 6) {
-  const n = Math.min(Math.max(Math.trunc(months) || 6, 2), 13);
-  const today = localDate(ctx.now(), org.timezone);
-  const starts = [today.slice(0, 8) + "01"];
-  while (starts.length < n) starts.unshift(addDays(starts[0], -1).slice(0, 8) + "01");
-  const since = starts[0];
-  const head = reportWindow("custom", org.timezone, { now: ctx.now(), since, until: since });
-  const tail = reportWindow("custom", org.timezone, { now: ctx.now(), since: today.slice(0, 8) + "01", until: today });
-  const w = { ...tail, since, startUtc: head.startUtc, days: diffDays(since, today) + 1 };
-  const meta3 = await accountDaily(ctx, org.id, since, today).catch(() => null);
-  const fx = await FxTable.loadFor(ctx, [org.reporting_currency, ...await currenciesInUse(ctx, org.id), meta3?.currency ?? ""], since, today);
-  const sales = await salesBuckets(ctx, org, w, {}, fx, "approved_at", `status = 'approved'`);
-  const spendByDay = /* @__PURE__ */ new Map();
-  for (const d of meta3?.days ?? []) {
-    const c = fx.convert(metaMoneyToMinor(d.spend, meta3.currency), meta3.currency, org.reporting_currency, d.date);
-    if (c.converted) spendByDay.set(d.date, c.amountMinor);
-  }
-  const firstQ = await ctx.db.query(`SELECT min(approved_at) AS at FROM payments WHERE org_id = $1 AND status = 'approved'`, [org.id]);
-  const firstSale = firstQ.rows[0]?.at ? localDate(firstQ.rows[0].at, org.timezone) : null;
-  const rows = starts.map((start, i) => {
-    const partial2 = i === starts.length - 1;
-    const end = partial2 ? today : addDays(starts[i + 1], -1);
-    const tracking = !firstSale || firstSale > end ? "none" : firstSale.slice(0, 7) === start.slice(0, 7) && Number(firstSale.slice(8)) > 3 ? "started" : "full";
-    let count = 0;
-    let revenue = 0n;
-    let net8 = 0n;
-    let spend = 0n;
-    for (const day of eachDay(start, end)) {
-      const b = sales.byDay.get(day);
-      if (b) {
-        count += b.count;
-        revenue += b.amountMinor;
-        net8 += b.netMinor;
-      }
-      if (!firstSale || day >= firstSale) spend += spendByDay.get(day) ?? 0n;
-    }
-    return {
-      month: start.slice(0, 7),
-      since: start,
-      until: end,
-      partial: partial2,
-      tracking,
-      days: diffDays(start, end) + 1,
-      sales: count,
-      revenueMinor: revenue,
-      netMinor: net8,
-      spendMinor: meta3 ? spend : null,
-      profitMinor: meta3 ? net8 - spend : null,
-      roas: meta3 && spend > 0n ? Number(revenue) / Number(spend) : null
-    };
-  });
-  const closed = rows.filter((r) => !r.partial && r.tracking === "full" && r.sales > 0);
-  const avg = (pick3) => {
-    const v = closed.map(pick3).filter((x) => x !== null);
-    return v.length ? v.reduce((a, b) => a + b, 0n) / BigInt(v.length) : null;
-  };
-  return {
-    currency: org.reporting_currency,
-    orgName: org.name,
-    metaConnected: !!meta3,
-    feeEstimatePct: (org.fee_estimate_bp ?? 0) / 100,
-    months: rows.filter((r) => r.tracking !== "none" || r.partial),
-    firstSale,
-    closedMonths: closed.length,
-    avgRevenueMinor: avg((r) => r.revenueMinor),
-    avgProfitMinor: avg((r) => r.profitMinor),
-    avgSpendMinor: avg((r) => r.spendMinor)
-  };
 }
 
 // src/webhooks/recover-utms.ts
@@ -101088,11 +101284,12 @@ function startWorker(ctx, opts = {}) {
     }
   };
   const done = loop();
+  const notices = startAutoNotices(ctx);
   return { stop: async () => {
     stopped = true;
     offWake();
     wakeUp?.();
-    await done;
+    await Promise.all([done, notices.stop()]);
   } };
 }
 

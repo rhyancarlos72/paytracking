@@ -33,8 +33,10 @@ self.addEventListener('push', (event) => {
     // painel aberto: avisa a página (ela atualiza os números e toca o som escolhido) e espera ela
     // dizer se tocou. Tocou → notificação muda (sem dois sons). Não tocou (celular com o app em
     // segundo plano, som bloqueado, painel fechado) → a notificação toca o som do sistema.
+    // resumo do dia e saldo acabando não são venda: não tocam o som de venda no painel
+    const notice = d.type === 'report' || d.type === 'alert';
     const msg = { type: d.type === 'test' ? 'sale-test' : 'sale', payload: d };
-    const replies = await Promise.all(clients.map((c) => ask(c, msg, 4000)));
+    const replies = notice ? [] : await Promise.all(clients.map((c) => ask(c, msg, 4000)));
     const played = replies.some((r) => r && r.played === true);
     await self.registration.showNotification(d.title || 'Venda aprovada!', {
       body: d.body || '',
@@ -46,7 +48,7 @@ self.addEventListener('push', (event) => {
       vibrate: played ? undefined : [180, 80, 180, 80, 320],
       timestamp: d.ts || Date.now(),
       data: { url: safeUrl(d.url) },
-      actions: [{ action: 'abrir', title: 'Ver venda' }],
+      actions: [{ action: 'abrir', title: notice ? 'Abrir painel' : 'Ver venda' }],
     });
   })());
 });

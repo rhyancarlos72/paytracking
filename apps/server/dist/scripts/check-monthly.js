@@ -39035,11 +39035,11 @@ async function cached2(ctx2, orgId, key, ttlSec, load, fresh = false) {
   return refresh();
 }
 var ttlFor = (until) => until >= localDate(/* @__PURE__ */ new Date(), "UTC") ? 300 : 6 * 3600;
-async function accountDaily(ctx2, orgId, since, until) {
+async function accountDaily(ctx2, orgId, since, until, fresh = false) {
   const conn = await getConnection(ctx2, orgId);
   if (!conn || !conn.accountId || conn.status !== "active") return null;
   try {
-    const rows = await cached2(ctx2, orgId, `daily:${conn.accountId}:${since}:${until}`, ttlFor(until), () => conn.client.accountInsightsDaily(conn.accountId, since, until));
+    const rows = await cached2(ctx2, orgId, `daily:${conn.accountId}:${since}:${until}`, ttlFor(until), () => conn.client.accountInsightsDaily(conn.accountId, since, until), fresh);
     const days = rows.map((r2) => ({ ...metricsFromInsight(r2), date: String(r2.date_start) }));
     return { currency: days[0]?.currency ?? conn.accountCurrency ?? "BRL", days };
   } catch (e) {
