@@ -94396,6 +94396,20 @@ var MetaClient = class {
       limit: "500"
     });
   }
+  /** Só os números do período por campanha/conjunto/anúncio (vem apenas quem teve entrega: rápido em conta grande). */
+  insightsByLevel(accountId, level, since, until, campaignIds = [], adsetIds = []) {
+    const filter = [
+      ...campaignIds.length ? [{ field: "campaign.id", operator: "IN", value: campaignIds }] : [],
+      ...adsetIds.length ? [{ field: "adset.id", operator: "IN", value: adsetIds }] : []
+    ];
+    return this.getAll(`/${accountId}/insights`, {
+      level,
+      fields: `${level}_id,${INSIGHT_FIELDS}`,
+      time_range: JSON.stringify({ since, until }),
+      limit: "500",
+      ...filter.length ? { filtering: JSON.stringify(filter) } : {}
+    });
+  }
   campaigns(accountId, since, until) {
     return this.getAll(`/${accountId}/campaigns`, {
       fields: `id,name,status,effective_status,objective,daily_budget,lifetime_budget,insights.time_range(${JSON.stringify({ since, until })}){${INSIGHT_FIELDS}}`,
@@ -94696,11 +94710,37 @@ async function accountDaily(ctx, orgId, since, until, fresh = false) {
     return handleMetaError(ctx, orgId, e);
   }
 }
+async function quickStart(ctx, orgId, conn, level, key, since, until, campaignIds, adsetIds) {
+  try {
+    const r = await ctx.db.query(
+      `SELECT data FROM meta_insights_cache
+        WHERE org_id = $1 AND cache_key LIKE $2 AND fetched_at > now() - interval '24 hours'
+          AND NOT EXISTS (SELECT 1 FROM meta_insights_cache k WHERE k.org_id = $1 AND k.cache_key = $3 AND k.fetched_at > now() - make_interval(secs => $4))
+        ORDER BY fetched_at DESC LIMIT 1`,
+      [orgId, `${level}:${conn.accountId.replace(/_/g, "\\_")}:____-__-__:____-__-__:`, key, STALE_MAX_SEC]
+    );
+    const list2 = r.rows[0]?.data;
+    if (!Array.isArray(list2) || !list2.length) return;
+    const inC = new Set(campaignIds);
+    const inS = new Set(adsetIds);
+    const base2 = list2.filter((x) => (!inC.size || inC.has(String(x.campaign_id))) && (!inS.size || inS.has(String(x.adset_id))));
+    if (!base2.length) return;
+    const nums = new Map((await conn.client.insightsByLevel(conn.accountId, level, since, until, campaignIds, adsetIds)).map((i) => [String(i[`${level}_id`]), i]));
+    const data = base2.map(({ insights: _old, ...x }) => nums.has(String(x.id)) ? { ...x, insights: { data: [nums.get(String(x.id))] } } : x);
+    await ctx.db.query(
+      `INSERT INTO meta_insights_cache(org_id, cache_key, data, fetched_at) VALUES ($1, $2, $3, now() - interval '1 hour') ON CONFLICT (org_id, cache_key) DO NOTHING`,
+      [orgId, key, JSON.stringify(data)]
+    );
+  } catch (e) {
+    ctx.log.warn({ err: String(e).slice(0, 200) }, "in\xEDcio r\xE1pido das campanhas falhou");
+  }
+}
 async function entities(ctx, orgId, level, since, until, campaignIds = [], adsetIds = [], fresh = false) {
   const conn = await getConnection(ctx, orgId);
   if (!conn || !conn.accountId || conn.status !== "active") return null;
   try {
     const key = `${level}:${conn.accountId}:${since}:${until}:${campaignIds.join(",")}${adsetIds.length ? `:${adsetIds.join(",")}` : ""}`;
+    if (!fresh) await quickStart(ctx, orgId, conn, level, key, since, until, campaignIds, adsetIds);
     const raw = await cached2(ctx, orgId, key, Math.min(ttlFor(until), 120), () => level === "campaign" ? conn.client.campaigns(conn.accountId, since, until) : level === "adset" ? conn.client.adsets(conn.accountId, since, until, campaignIds) : conn.client.ads(conn.accountId, since, until, campaignIds, adsetIds), fresh);
     const age = await ctx.db.query("SELECT EXTRACT(EPOCH FROM (now() - fetched_at))::int AS age FROM meta_insights_cache WHERE org_id = $1 AND cache_key = $2", [orgId, key]);
     const currency = conn.accountCurrency ?? "BRL";

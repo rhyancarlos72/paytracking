@@ -38448,6 +38448,20 @@ var MetaClient = class {
       limit: "500"
     });
   }
+  /** Só os números do período por campanha/conjunto/anúncio (vem apenas quem teve entrega: rápido em conta grande). */
+  insightsByLevel(accountId, level, since2, until2, campaignIds = [], adsetIds = []) {
+    const filter = [
+      ...campaignIds.length ? [{ field: "campaign.id", operator: "IN", value: campaignIds }] : [],
+      ...adsetIds.length ? [{ field: "adset.id", operator: "IN", value: adsetIds }] : []
+    ];
+    return this.getAll(`/${accountId}/insights`, {
+      level,
+      fields: `${level}_id,${INSIGHT_FIELDS}`,
+      time_range: JSON.stringify({ since: since2, until: until2 }),
+      limit: "500",
+      ...filter.length ? { filtering: JSON.stringify(filter) } : {}
+    });
+  }
   campaigns(accountId, since2, until2) {
     return this.getAll(`/${accountId}/campaigns`, {
       fields: `id,name,status,effective_status,objective,daily_budget,lifetime_budget,insights.time_range(${JSON.stringify({ since: since2, until: until2 })}){${INSIGHT_FIELDS}}`,
