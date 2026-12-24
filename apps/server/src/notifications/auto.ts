@@ -4,6 +4,7 @@ import { planState } from '../auth/service.js';
 import { raiseAlert, resolveAlert } from '../capi/outbox.js';
 import type { Ctx } from '../context.js';
 import { accountDaily, accountFunds, adAccounts, getConnection, handleMetaError } from '../meta/service.js';
+import { warmCampaigns } from '../meta/warm.js';
 import { windowKpis } from '../reports/dashboard.js';
 import { sendPushToOrg, type PushPayload } from './push.js';
 
@@ -176,6 +177,7 @@ export function startAutoNotices(ctx: Ctx) {
       const b = await runBalanceCheck(ctx).catch((e) => { ctx.log.warn({ err: String(e) }, 'conferência de saldo falhou'); return 0; });
       if (b) ctx.log.info({ n: b }, 'avisos de saldo baixo');
     }
+    await warmCampaigns(ctx).catch((e) => ctx.log.warn({ err: String(e) }, 'preparo das campanhas falhou'));
   };
   const schedule = (ms: number) => {
     timer = setTimeout(() => { running = tick().finally(() => { if (!stopped) schedule(TICK_MS - (Date.now() % TICK_MS) + 1000); }); }, ms);

@@ -122,7 +122,10 @@ async function cached<T>(ctx: Ctx, orgId: string, key: string, ttlSec: number, l
     let p = inflight.get(k) as Promise<T> | undefined;
     if (!p) {
       p = (async () => {
+        const t0 = Date.now();
         const data = overlay(orgId, key, await load(), true);
+        const ms = Date.now() - t0;
+        if (ms > 3000) ctx.log.info({ ms, tipo: key.split(':')[0], itens: Array.isArray(data) ? data.length : null }, 'Meta demorou a responder');
         await ctx.db.query(
           `INSERT INTO meta_insights_cache(org_id, cache_key, data) VALUES ($1, $2, $3)
            ON CONFLICT (org_id, cache_key) DO UPDATE SET data = EXCLUDED.data, fetched_at = now()`,
@@ -183,7 +186,7 @@ export interface EntityRow extends MetricRow {
 export async function entities(
   ctx: Ctx, orgId: string, level: 'campaign' | 'adset' | 'ad', since: string, until: string, campaignIds: string[] = [], adsetIds: string[] = [],
   fresh = false,
-): Promise<{ currency: string; rows: EntityRow[] } | null> {
+): Promise<{ currency: string; rows: EntityRow[]; ageSec: number } | null> {
   const conn = await getConnection(ctx, orgId);
   if (!conn || !conn.accountId || conn.status !== 'active') return null;
   try {
@@ -192,6 +195,7 @@ export async function entities(
       level === 'campaign' ? conn.client.campaigns(conn.accountId!, since, until)
         : level === 'adset' ? conn.client.adsets(conn.accountId!, since, until, campaignIds)
           : conn.client.ads(conn.accountId!, since, until, campaignIds, adsetIds), fresh);
+    const age = await ctx.db.query('SELECT EXTRACT(EPOCH FROM (now() - fetched_at))::int AS age FROM meta_insights_cache WHERE org_id = $1 AND cache_key = $2', [orgId, key]);
     const currency = conn.accountCurrency ?? 'BRL';
     const rows: EntityRow[] = raw.map((c: any) => ({
       ...metricsFromInsight(c.insights?.data?.[0]),
@@ -202,7 +206,7 @@ export async function entities(
       dailyBudgetMinor: c.daily_budget != null ? String(c.daily_budget) : null,
       lifetimeBudgetMinor: c.lifetime_budget != null ? String(c.lifetime_budget) : null,
     }));
-    return { currency, rows };
+    return { currency, rows, ageSec: Number(age.rows[0]?.age ?? 0) };
   } catch (e) {
     return handleMetaError(ctx, orgId, e);
   }

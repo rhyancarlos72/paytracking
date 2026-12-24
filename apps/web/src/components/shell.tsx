@@ -8,6 +8,7 @@ import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { get, post } from '../lib/api';
+import { preloadCampaigns } from '../lib/campaigns-query';
 import { maskEmail, money, pct } from '../lib/format';
 import { namesHidden as namesHiddenNow, setNamesHidden, useNamesHidden, useSyncHideNames } from '../lib/privacy';
 import { useLogout, useSession } from '../lib/session';
@@ -224,6 +225,14 @@ export function AppShell() {
   const allowed = ['/financeiro', '/configuracoes', '/ajuda'].some((p) => loc.pathname.startsWith(p));
   useSaleNotifier(!locked);
   useEffect(() => setOpen(false), [loc.pathname]);
+  // Campanhas é a tela mais pesada: adianta o código e os dados de hoje logo depois de a tela atual aparecer
+  const qc = useQueryClient();
+  const orgId = s.org.id;
+  useEffect(() => {
+    if (locked || location.pathname.startsWith('/campanhas')) return;
+    const t = setTimeout(() => preloadCampaigns(qc), 1500);
+    return () => clearTimeout(t);
+  }, [qc, locked, orgId]);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); setPalette((v) => !v); }

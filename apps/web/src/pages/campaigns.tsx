@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import clsx from 'clsx';
 import { ArrowDown, ArrowUp, ArrowUpDown, CircleDollarSign, Clock, Copy, Flame, Info, Megaphone, MousePointerClick, Pause, Pencil, Play, RefreshCw, Repeat, Search, Send, ShoppingBag, Target, TrendingDown, TrendingUp, Trophy, Wallet, X } from 'lucide-react';
-import { useMemo, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { PeriodPicker, usePeriod } from '../components/period';
 import { AdAccountBar, useAdAccounts } from '../components/ad-account-bar';
@@ -9,7 +9,8 @@ import { PageHeader } from '../components/shell';
 import { useToast } from '../components/toast';
 import { CopyToAccountModal, loadEntityPixels, needsPixelSwap, PixelSwapModal, type EntityPixels } from '../components/copy-to-account';
 import { Badge, Button, Callout, Card, ConfirmButton, EmptyState, ErrorState, Input, Segmented, Skeleton } from '../components/ui';
-import { get, post, qs } from '../lib/api';
+import { post } from '../lib/api';
+import { CAMPAIGNS_GC_MS, campaignsKey, fetchCampaigns } from '../lib/campaigns-query';
 import { exponent, int, minorToNumber, money, pct, ratio } from '../lib/format';
 import { alias, Name, useNamesHidden } from '../lib/privacy';
 import { useSession } from '../lib/session';
@@ -20,10 +21,22 @@ interface Row {
   spendMinor: string; cpcMinor: string; impressions: number; clicks: number; linkClicks: number; uniqueLinkClicks?: number; landingPageViews: number; ctr: number;
   meta: { purchases: number; revenueMinor: string }; tracked: { sales: number; revenueMinor: string; unconverted: number; pending?: number; pendingRevenueMinor?: string };
 }
-interface Resp { connected: boolean; accountCurrency: string; reportingCurrency: string; fx: { date: string; converted: boolean; rate: string | null }; rows: Row[]; unattributed?: { sales: number; revenueMinor: string; noUtm: number; unknownCampaign: number; pending?: number; pendingRevenueMinor?: string } }
+interface Resp { connected: boolean; /** idade dos dados da Meta, em segundos */ ageSec?: number; accountCurrency: string; reportingCurrency: string; fx: { date: string; converted: boolean; rate: string | null }; rows: Row[]; unattributed?: { sales: number; revenueMinor: string; noUtm: number; unknownCampaign: number; pending?: number; pendingRevenueMinor?: string } }
 
 type Source = 'tracked' | 'meta';
 type SortKey = 'name' | 'spend' | 'sales' | 'pending' | 'revenue' | 'roas' | 'cpa' | 'ctr' | 'cpc' | 'uclicks';
+
+const WIDE = '(min-width: 768px)';
+function useWide() {
+  const [w, setW] = useState(() => matchMedia(WIDE).matches);
+  useEffect(() => {
+    const m = matchMedia(WIDE);
+    const f = () => setW(m.matches);
+    m.addEventListener('change', f);
+    return () => m.removeEventListener('change', f);
+  }, []);
+  return w;
+}
 
 /** Faixa de ROAS: prejuízo (< 1), no limite (1–2), lucrativo (2–3), excelente (≥ 3). */
 function roasTier(roas: number | null) {
@@ -64,18 +77,33 @@ export default function CampaignsPage() {
   const noun = (n: number) => (kind === 'campanha' ? (n === 1 ? 'campanha' : 'campanhas') : kind === 'conjunto' ? (n === 1 ? 'conjunto' : 'conjuntos') : (n === 1 ? 'anúncio' : 'anúncios'));
   const fem = kind === 'campanha';
 
-  const key = ['campaigns', period.query, level, campaignIds, adsetIds];
+  const key = campaignsKey(period.query, level, campaignIds, adsetIds);
   // "Atualizar" busca direto na Meta (o servidor não usa os números guardados nesse pedido)
   const freshRef = useRef(false);
+  const staleRuns = useRef(0);
   const q = useQuery<Resp>({
     queryKey: key,
-    queryFn: ({ signal }) => {
-      const fresh = freshRef.current ? '1' : undefined;
+    queryFn: async ({ signal }) => {
+      const fresh = freshRef.current;
       freshRef.current = false;
-      return get(`/v1/meta/campaigns${qs({ ...period.query, level, campaignIds, adsetIds: adsetIds || undefined, fresh })}`, signal);
+      const r: Resp = await fetchCampaigns(period.query, level, campaignIds, adsetIds, fresh, signal);
+      staleRuns.current = (r.ageSec ?? 0) > 120 ? staleRuns.current + 1 : 0;
+      return r;
     },
-    refetchInterval: 180_000, // os dados da Meta mudam pouco minuto a minuto; menos pedidos ao servidor
+    gcTime: CAMPAIGNS_GC_MS,
+    retry: 1,
+    // veio uma cópia mais antiga (o servidor já está buscando a nova): confere de novo em 5 s, no máximo 3 vezes;
+    // no resto do tempo a cada 3 min, porque os dados da Meta mudam pouco minuto a minuto
+    refetchInterval: (x) => ((x.state.data?.ageSec ?? 0) > 120 && staleRuns.current <= 3 ? 5000 : 180_000),
   });
+  const wide = useWide();
+  const [slow, setSlow] = useState(false);
+  useEffect(() => {
+    setSlow(false);
+    if (!q.isLoading) return;
+    const t = setTimeout(() => setSlow(true), 4000);
+    return () => clearTimeout(t);
+  }, [q.isLoading]);
 
   const accounts = useAdAccounts();
   const noAccount = !!accounts.data?.accounts.length && !accounts.data.selected;
@@ -436,12 +464,12 @@ export default function CampaignsPage() {
 
             {/* Lista */}
             <div className="card overflow-hidden">
-              {!q.data ? <div className="space-y-2 p-4">{Array.from({ length: 6 }, (_, i) => <Skeleton key={i} className="h-12 w-full" />)}</div>
+              {!q.data ? <div className="space-y-2 p-4">{slow && <p role="status" className="pb-1 text-sm text-muted">A Meta está montando a lista deste período. Pode levar alguns segundos.</p>}{Array.from({ length: 6 }, (_, i) => <Skeleton key={i} className="h-12 w-full" />)}</div>
                 : rows.length === 0 ? <EmptyState icon={<Megaphone />} title={all.length ? 'Nada encontrado' : 'Nenhum resultado no período'} description={all.length ? 'Ajuste a busca ou o filtro de status.' : `Não há ${noun(2)} com dados para o período selecionado.`} />
                 : (
                   <>
-                    {/* celular: cartões */}
-                    <ul className="divide-y divide-border md:hidden">
+                    {/* celular: cartões (só um dos dois formatos é montado: o escondido pesava no celular) */}
+                    {!wide && <ul className="divide-y divide-border">
                       {rows.map(({ r, sales, pending, revenue, spend, roas, cpa, cpc, active }) => (
                         <li key={r.id} className={clsx('p-4', spend > 0 && sales === 0 && 'bg-err/[0.03]', selected.has(r.id) && 'bg-primary/[0.05]')}>
                           <div className="flex items-start justify-between gap-3">
@@ -468,10 +496,10 @@ export default function CampaignsPage() {
                           </div>
                         </li>
                       ))}
-                    </ul>
+                    </ul>}
 
                     {/* computador: tabela */}
-                    <div className="hidden overflow-x-auto md:block">
+                    {wide && <div className="overflow-x-auto">
                       <table className="table-base min-w-[1120px] [&_td]:px-3 [&_th]:px-3 [&_th]:whitespace-nowrap">
                         <thead><tr>
                           <th className="w-10">
@@ -546,7 +574,7 @@ export default function CampaignsPage() {
                           </tr>
                         </tfoot>
                       </table>
-                    </div>
+                    </div>}
                   </>
                 )}
             </div>

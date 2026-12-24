@@ -311,6 +311,8 @@ export async function campaignReport(
 ) {
   const q = { level };
   let data;
+  // campanhas e conjuntos pedidos à Meta ao mesmo tempo (antes um esperava o outro: o dobro do tempo sem cache)
+  const adsetsReq = level === 'campaign' ? entities(ctx, org.id, 'adset', w.since, w.until).catch(() => null) : null;
   try {
     data = await entities(ctx, org.id, q.level, w.since, w.until, campaignIds, adsetIds, fresh);
   } catch (e) {
@@ -322,7 +324,7 @@ export async function campaignReport(
   // mapa conjunto → campanha para roll-up (vendas que trazem só o conjunto em utm_content)
   let adsetMap: Map<string, string> = new Map();
   if (q.level === 'campaign') {
-    const adsets = await entities(ctx, org.id, 'adset', w.since, w.until).catch(() => null);
+    const adsets = await adsetsReq;
     // por ID sempre; por nome, a cópia ativa e com mais gasto (nomes duplicados não se sobrescrevem ao acaso)
     const byName = new Map<string, { campaignId: string; rank: number }>();
     for (const a of adsets?.rows ?? []) {
@@ -393,6 +395,7 @@ export async function campaignReport(
   const metaConvertible = fx.quote(data.currency, rep, fxDate) !== null;
   return jsonSafe({
     connected: true,
+    ageSec: data.ageSec,
     window: { since: w.since, until: w.until },
     accountCurrency: data.currency,
     reportingCurrency: rep,

@@ -11,6 +11,8 @@ import { Spinner } from './components/ui';
 import { onApiError } from './lib/api';
 import { useMe } from './lib/session';
 
+// aberto direto em Campanhas (atalho, aviso, app): baixa a tela junto com o resto, sem esperar o login ser conferido
+if (location.pathname.startsWith('/campanhas')) void import('./pages/campaigns').catch(() => undefined);
 recordFirstVisit(); // de onde a pessoa chegou (YouTube, Instagram, Google...) — lido no cadastro
 
 // Divisão de código por página (carregamento sob demanda). Se um deploy novo trocou os arquivos
