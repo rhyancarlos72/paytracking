@@ -4,6 +4,7 @@ import { ArrowDown, ArrowUp, ArrowUpDown, CircleDollarSign, Clock, Copy, Flame, 
 import { useMemo, useRef, useState, type ReactNode } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { PeriodPicker, usePeriod } from '../components/period';
+import { AdAccountBar, useAdAccounts } from '../components/ad-account-bar';
 import { PageHeader } from '../components/shell';
 import { useToast } from '../components/toast';
 import { CopyToAccountModal, loadEntityPixels, needsPixelSwap, PixelSwapModal, type EntityPixels } from '../components/copy-to-account';
@@ -75,6 +76,9 @@ export default function CampaignsPage() {
     },
     refetchInterval: 180_000, // os dados da Meta mudam pouco minuto a minuto; menos pedidos ao servidor
   });
+
+  const accounts = useAdAccounts();
+  const noAccount = !!accounts.data?.accounts.length && !accounts.data.selected;
 
   const act = useMutation({
     mutationFn: ({ id, path, body }: { id: string; path: string; body: object }) => post(`/v1/meta/entities/${id}/${path}`, body),
@@ -256,12 +260,18 @@ export default function CampaignsPage() {
       <PageHeader title="Campanhas" eyebrow="Meta Ads" description="Gasto da Meta lado a lado com as vendas confirmadas, casadas por UTM."
         actions={<>
           <PeriodPicker period={period} />
-          <Button icon={<RefreshCw className={clsx('h-4 w-4', q.isFetching && 'animate-spin')} />} onClick={() => { freshRef.current = true; void q.refetch(); }} disabled={q.isFetching}>Atualizar</Button>
+          <Button icon={<RefreshCw className={clsx('h-4 w-4', q.isFetching && 'animate-spin')} />} onClick={() => { freshRef.current = true; void q.refetch(); void accounts.refetch(); }} disabled={q.isFetching}>Atualizar</Button>
         </>} />
+
+      <AdAccountBar onChanged={() => {
+        // filtros e seleção são da conta anterior
+        const n = new URLSearchParams(sp); n.delete('campanhas'); n.delete('conjuntos'); setSp(n, { replace: true });
+        setSelected(new Set()); setCopyIds(null); setSwapAsk(null);
+      }} />
 
       {q.isError ? <Card><ErrorState error={q.error} onRetry={() => q.refetch()} /></Card>
         : q.data && !q.data.connected ? (
-          <Card><EmptyState icon={<Megaphone />} title="Conecte sua conta de anúncios" description="Autorize o acesso ao Facebook Ads e selecione a conta para ver campanhas, gasto e retorno."
+          noAccount ? <Card><EmptyState icon={<Megaphone />} title="Escolha a conta de anúncios" description="Selecione a conta no campo acima para ver campanhas, gasto e retorno." /></Card> : <Card><EmptyState icon={<Megaphone />} title="Conecte sua conta de anúncios" description="Autorize o acesso ao Facebook Ads e selecione a conta para ver campanhas, gasto e retorno."
             action={<Link to="/integracoes/meta"><Button variant="primary">Conectar Meta Ads</Button></Link>} /></Card>
         ) : (
           <div className="space-y-5">

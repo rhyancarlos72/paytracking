@@ -16,7 +16,7 @@ export default function MetaPage() {
   const [sp, setSp] = useSearchParams();
   const status = useQuery({ queryKey: ['meta-status'], queryFn: () => get('/v1/meta/status') });
   const conn = status.data?.connection;
-  const accounts = useQuery({ queryKey: ['meta-accounts'], queryFn: () => get('/v1/meta/ad-accounts'), enabled: !!conn && conn.status === 'active' });
+  const accounts = useQuery({ queryKey: ['meta-ad-accounts'], queryFn: () => get('/v1/meta/ad-accounts'), enabled: !!conn && conn.status === 'active' });
   useEffect(() => {
     if (sp.get('connected')) { toast.ok('Facebook Ads conectado'); setSp({}, { replace: true }); }
     if (sp.get('error')) { toast.err(new Error(sp.get('error')!), 'Conexão não concluída'); setSp({}, { replace: true }); }

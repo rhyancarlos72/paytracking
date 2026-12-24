@@ -12,7 +12,7 @@ import { FxTable } from '../fx/service.js';
 import { resolveAlert } from '../capi/outbox.js';
 import { exchangeCode, MetaApiError, MetaClient, metaAuthUrl, metaRedirectUri, normalizeAccountId } from './client.js';
 import { CrossAccountCopier, crossAccountHint, type CopyResult, type MoneyConverter } from './cross-account.js';
-import { entities, getConnection, handleMetaError, invalidateCache, invalidateEntities, metaMoneyToMinor, patchEntity } from './service.js';
+import { accountFunds, adAccounts, entities, getConnection, handleMetaError, invalidateCache, invalidateEntities, metaMoneyToMinor, patchEntity } from './service.js';
 
 export const periodQuery = z.object({
   preset: z.enum(PERIOD_PRESETS as unknown as [PeriodPreset, ...PeriodPreset[]]).default('today'),
@@ -122,10 +122,10 @@ export function metaRoutes(app: FastifyInstance, ctx: Ctx) {
     const conn = await getConnection(ctx, a.org.id);
     if (!conn) return { accounts: [], selected: null };
     try {
-      const accounts = await conn.client.adAccounts();
+      const accounts = await adAccounts(ctx, a.org.id, conn);
       return {
         selected: conn.accountId,
-        accounts: accounts.map((x: any) => ({ id: normalizeAccountId(String(x.account_id)), name: x.name, currency: x.currency, status: x.account_status, timezone: x.timezone_name })),
+        accounts: accounts.map((x: any) => ({ id: normalizeAccountId(String(x.account_id)), name: x.name, currency: x.currency, status: x.account_status, timezone: x.timezone_name, funds: accountFunds(x) })),
       };
     } catch (e) {
       return handleMetaError(ctx, a.org.id, e).catch(metaError);

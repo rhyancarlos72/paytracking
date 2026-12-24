@@ -211,6 +211,44 @@ export async function entities(
 /** "12.34" (moeda da conta) → unidade mínima. */
 export const metaMoneyToMinor = (v: string, currency: string): bigint => parseAmount(v, currency, 'major') ?? 0n;
 
+/** Contas de anúncios com saldo: sempre atual (no máximo uma busca na Meta a cada 10 s por organização). */
+export const adAccounts = (ctx: Ctx, orgId: string, conn: Connection): Promise<any[]> =>
+  cached(ctx, orgId, 'accounts', 0, () => conn.client.adAccountsWithFunds(), true);
+
+export interface AccountFunds {
+  /** paga antes (PIX/boleto): o anúncio roda enquanto houver saldo */
+  prepaid: boolean;
+  /** saldo pré-pago restante; null quando a Meta não informa */
+  balanceMinor: string | null;
+  /** quanto falta para o limite de gastos da conta; null = sem limite */
+  capLeftMinor: string | null;
+  /** cartão: já gasto e ainda não cobrado (é dívida, não saldo) */
+  owedMinor: string | null;
+}
+
+/**
+ * A Meta não tem um campo "saldo restante": `balance` é o valor A PAGAR. O saldo pré-pago só vem no texto da
+ * forma de pagamento (tipo 20), ex.: "Saldo disponível (R$1.234,56 BRL)". Nada é estimado quando ele falta.
+ */
+export function accountFunds(x: any): AccountFunds | null {
+  if (x?.balance === undefined && x?.spend_cap === undefined && !x?.funding_source_details) return null;
+  const currency = String(x.currency ?? 'BRL');
+  const text = String(x.funding_source_details?.display_string ?? '');
+  const stored = Number(x.funding_source_details?.type) === 20;
+  const prepaid = x.is_prepay_account === true || stored;
+  const minor = (v: unknown) => parseAmount(v, currency, 'minor');
+  // só lê o texto quando ele fala de saldo: em cartão o número seria o final do cartão
+  const found = prepaid && !text.includes('*') && (stored || /saldo|balance|fundos|funds/i.test(text)) ? /\d[\d.,\s\u00a0]*/.exec(text)?.[0].replace(/[\s\u00a0]/g, '').replace(/[.,]$/, '') : undefined;
+  const cap = minor(x.spend_cap) ?? 0n;
+  const left = cap - (minor(x.amount_spent) ?? 0n);
+  return {
+    prepaid,
+    balanceMinor: found ? parseAmount(found, currency, 'major')?.toString() ?? null : null,
+    capLeftMinor: cap > 0n ? (left > 0n ? left : 0n).toString() : null,
+    owedMinor: prepaid ? null : minor(x.balance)?.toString() ?? null,
+  };
+}
+
 export async function invalidateCache(ctx: Ctx, orgId: string) {
   await ctx.db.query('DELETE FROM meta_insights_cache WHERE org_id = $1', [orgId]);
 }

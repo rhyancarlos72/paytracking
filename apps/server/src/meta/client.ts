@@ -139,6 +139,18 @@ export class MetaClient {
     return this.getAll('/me/adaccounts', { fields: 'account_id,name,account_status,currency,timezone_name', limit: '200' });
   }
 
+  /** Contas com os dados de saldo. Sem permissão para ler a cobrança, volta à lista simples (sem saldo). */
+  async adAccountsWithFunds(): Promise<any[]> {
+    try {
+      return await this.getAll('/me/adaccounts', {
+        fields: 'account_id,name,account_status,currency,timezone_name,is_prepay_account,balance,spend_cap,amount_spent,funding_source_details{type,display_string}', limit: '200', locale: 'pt_BR',
+      });
+    } catch (e) {
+      if (e instanceof MetaApiError && !e.isTokenError && !e.isRateLimit && e.httpStatus !== 0) return this.adAccounts();
+      throw e;
+    }
+  }
+
   /** Insights diários da conta (inclui campanhas excluídas/arquivadas — bate com o Gerenciador). */
   accountInsightsDaily(accountId: string, since: string, until: string) {
     return this.getAll(`/${accountId}/insights`, {

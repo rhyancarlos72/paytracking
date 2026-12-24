@@ -35,8 +35,8 @@ export function useSyncHideNames(server: boolean | undefined) {
   useEffect(() => { if (server !== undefined) set(server); }, [server]);
 }
 
-export type NameKind = 'campanha' | 'conjunto' | 'anuncio' | 'termo' | 'pixel';
-const LABEL: Record<NameKind, string> = { campanha: 'Campanha', conjunto: 'Conjunto', anuncio: 'Anúncio', termo: 'Termo', pixel: 'Pixel' };
+export type NameKind = 'conta' | 'campanha' | 'conjunto' | 'anuncio' | 'termo' | 'pixel';
+const LABEL: Record<NameKind, string> = { conta: 'Conta', campanha: 'Campanha', conjunto: 'Conjunto', anuncio: 'Anúncio', termo: 'Termo', pixel: 'Pixel' };
 
 /** UTMs que costumam carregar nomes de campanha/conjunto/anúncio (utm_source fica visível). */
 export const UTM_KIND: Record<string, NameKind | undefined> = { utm_campaign: 'campanha', utm_medium: 'conjunto', utm_content: 'anuncio', utm_term: 'termo' };
