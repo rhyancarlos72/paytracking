@@ -11,6 +11,8 @@ import { mask } from '../lib/privacy';
 interface FeedSale { id: string; provider: string; transaction_id: string; amount_minor: string | null; currency: string | null; utm_campaign: string | null; pixel_name: string | null }
 
 const PLAYED_KEY = 'pt_sale_played';
+/** O som é marcado à parte: uma aba sem permissão de som mostra o aviso, mas deixa outra aba tocar. */
+const SOUNDED_KEY = 'pt_sale_sounded';
 
 /**
  * Celular/tablet: com o app em segundo plano o JS fica congelado e quem avisa é a notificação do sistema.
@@ -23,18 +25,37 @@ export function isMobileDevice(): boolean {
   return /Android|iPhone|iPad|iPod|Mobile/i.test(n.userAgent) || (/Macintosh/.test(n.userAgent) && n.maxTouchPoints > 1);
 }
 /** Marca a venda como avisada; false se outra aba já avisou (evita som repetido com várias abas abertas). */
-function claim(id: string): boolean {
+function claim(id: string, key = PLAYED_KEY): boolean {
   try {
     const now = Date.now();
-    const played = JSON.parse(localStorage.getItem(PLAYED_KEY) ?? '{}') as Record<string, number>;
+    const played = JSON.parse(localStorage.getItem(key) ?? '{}') as Record<string, number>;
     if (played[id]) return false;
     played[id] = now;
     for (const [k, v] of Object.entries(played)) if (now - v > 6 * 3600_000) delete played[k];
-    localStorage.setItem(PLAYED_KEY, JSON.stringify(played));
+    localStorage.setItem(key, JSON.stringify(played));
     return true;
   } catch {
     return true;
   }
+}
+
+function release(ids: string[], key: string) {
+  try {
+    const played = JSON.parse(localStorage.getItem(key) ?? '{}') as Record<string, number>;
+    for (const id of ids) delete played[id];
+    localStorage.setItem(key, JSON.stringify(played));
+  } catch { /* sem storage */ }
+}
+/** Toca uma vez por venda entre todas as abas; só marca como tocada a aba que consegue tocar. */
+async function soundOnce(ids: string[]): Promise<boolean> {
+  if (!loadSettings().enabled) return false;
+  if (!audioUnlocked()) await unlockAudio();
+  if (!audioUnlocked()) return false;
+  const mine = ids.filter((id) => claim(id, SOUNDED_KEY));
+  if (!mine.length) return false;
+  const ok = await playSaleSound().catch(() => false);
+  if (!ok) release(mine, SOUNDED_KEY);
+  return ok;
 }
 
 /**
@@ -77,12 +98,12 @@ export function useSaleNotifier(enabled = true) {
       void qc.invalidateQueries({ queryKey: ['dashboard'] });
       void qc.invalidateQueries({ queryKey: ['recent-sales'] });
       void qc.invalidateQueries({ queryKey: ['payments'] });
-      if (!mine.length) return false;
       // celular com o app em segundo plano: quem avisa é a notificação do sistema (som/vibração)
       // o som corre junto com os avisos (nunca trava a checagem de vendas) e tem prazo para responder
       const sound = document.visibilityState === 'visible' || !isMobileDevice()
-        ? Promise.race([playSaleSound().catch(() => false), new Promise<boolean>((r) => setTimeout(() => r(false), 3000))])
+        ? Promise.race([soundOnce(sales.map((x) => x.id)).catch(() => false), new Promise<boolean>((r) => setTimeout(() => r(false), 3500))])
         : Promise.resolve(false);
+      if (!mine.length) return sound; // outra aba já mostrou o aviso, mas pode não ter conseguido tocar
       for (const x of mine.slice(0, 3)) {
         const value = x.amount_minor && x.currency ? money(x.amount_minor, x.currency) : 'valor não informado';
         const st = styleRef.current;

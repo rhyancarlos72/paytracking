@@ -118,9 +118,33 @@ async function resumeWithin(c: AudioContext, ms = 1500): Promise<boolean> {
   return (c.state as string) === 'running';
 }
 
+/** Descarta o áudio atual e começa outro. O navegador permite sem novo clique se a página já recebeu um. */
+function rebuildAudio(): AudioContext | null {
+  const old = ctx;
+  ctx = null;
+  stuck = false;
+  if (old) { old.onstatechange = null; void old.close().catch(() => undefined); }
+  return audio();
+}
+/** O áudio atual não voltou quando pedimos: no próximo toque cria um novo em vez de insistir nele. */
+let stuck = false;
+
+/**
+ * "running" não garante som: depois de hibernar ou trocar de fone/caixa, o áudio pode ficar travado dizendo que
+ * está ligado. O relógio dele parado é o sinal. Só vale como "tocou" se o relógio andar.
+ */
+async function clockMoves(c: AudioContext, ms = 800): Promise<boolean> {
+  const t0 = c.currentTime;
+  for (let w = 0; w < ms; w += 50) {
+    await new Promise((r) => setTimeout(r, 50));
+    if (c.state === 'running' && c.currentTime > t0) return true;
+  }
+  return false;
+}
+
 export async function unlockAudio() {
-  const c = audio();
-  if (c) await resumeWithin(c);
+  const c = stuck ? rebuildAudio() : audio();
+  if (c && !(await resumeWithin(c)) && c === ctx) stuck = true;
   listeners.forEach((fn) => fn());
 }
 
@@ -143,7 +167,12 @@ export function armAutoUnlock() {
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') reviveIfCreated(); });
   window.addEventListener('focus', reviveIfCreated);
   window.addEventListener('pageshow', reviveIfCreated);
-  setInterval(reviveIfCreated, 20_000);
+  setInterval(() => {
+    reviveIfCreated();
+    // ligado, mas travado: troca por um novo antes de a próxima venda chegar
+    const c = ctx;
+    if (c?.state === 'running') void clockMoves(c, 2000).then((ok) => { if (!ok && c === ctx && c.state === 'running') { rebuildAudio(); void unlockAudio(); } });
+  }, 20_000);
   // já tenta ligar ao abrir: Firefox/Safari com "Reprodução automática: permitir" no site, o app instalado
   // e o Chrome com o site já usado com som liberam sem clique. Se o navegador recusar, o "Ativar som" aparece.
   if (loadSettings().enabled) void unlockAudio();
@@ -170,9 +199,17 @@ async function decode(dataUrl: string): Promise<AudioBuffer> {
 export async function playSaleSound(override?: Partial<SoundSettings>): Promise<boolean> {
   const s = { ...loadSettings(), ...override };
   if (!s.enabled && !override) return false;
-  const c = audio();
-  if (!c) return false;
-  if (!(await resumeWithin(c))) { listeners.forEach((fn) => fn()); return false; } // mostra "Ativar som"
+  // 2 tentativas: se o áudio não liga ou está travado, a segunda usa um novo
+  for (const last of [false, true]) {
+    const c = last ? rebuildAudio() : audio();
+    if (!c) return false;
+    if ((await resumeWithin(c, last ? 700 : 1200)) && (await playOn(c, s)) && (await clockMoves(c))) return true;
+  }
+  listeners.forEach((fn) => fn()); // mostra "Ativar som"
+  return false; // quem chamou deixa a notificação do sistema tocar
+}
+
+async function playOn(c: AudioContext, s: SoundSettings): Promise<boolean> {
   const out = c.createGain();
   out.gain.value = Math.max(0, Math.min(1, s.volume));
   out.connect(c.destination);
@@ -184,12 +221,12 @@ export async function playSaleSound(override?: Partial<SoundSettings>): Promise<
       const remote = await get<{ dataUrl: string } | null>('/v1/me/sale-sound').catch(() => null);
       url = remote?.dataUrl ?? null;
     }
-    if (!url && !customBuffer) return playSaleSound({ ...override, preset: 'caixa' });
+    if (!url && !customBuffer) { SYNTH.caixa(c, out, t); return true; }
     customBuffer ??= await decode(url!);
     const src = c.createBufferSource();
     src.buffer = customBuffer;
     src.connect(out);
-    src.start(t);
+    src.start(Math.max(t, c.currentTime));
     return true;
   }
   SYNTH[s.preset](c, out, t);
